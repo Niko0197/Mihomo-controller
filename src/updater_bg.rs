@@ -5,6 +5,7 @@ use chrono::{Local, Utc};
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -24,6 +25,28 @@ pub struct MihomoReleaseInfo {
     pub asset_name: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct LeakConnSnapshot<'a> {
+    #[serde(borrow, default)]
+    connections: Vec<LeakConnLite<'a>>,
+}
+
+#[derive(Deserialize)]
+struct LeakConnLite<'a> {
+    #[serde(borrow, default)]
+    chains: Vec<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    rule: Cow<'a, str>,
+    #[serde(borrow, default)]
+    metadata: LeakMetaLite<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct LeakMetaLite<'a> {
+    #[serde(borrow, default)]
+    host: Cow<'a, str>,
+}
+
 pub struct BackgroundUpdater {
     cfg: AppConfig,
     mihomo: MihomoClient,
@@ -40,7 +63,7 @@ impl BackgroundUpdater {
 
         let up_leak = Arc::clone(&up);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(60));
+            let mut interval = tokio::time::interval(Duration::from_secs(180));
             interval.tick().await;
             loop {
                 interval.tick().await;
@@ -58,13 +81,40 @@ impl BackgroundUpdater {
         if resp.status != 200 {
             return;
         }
-        let Ok(val) = serde_json::from_str::<Value>(&resp.body) else {
-            return;
+        let candidates: Vec<(String, String, String)> = {
+            let Ok(snapshot) = serde_json::from_str::<LeakConnSnapshot>(&resp.body) else {
+                return;
+            };
+            let mut out = Vec::new();
+            for conn in &snapshot.connections {
+                let host = conn.metadata.host.as_ref();
+                if host.is_empty() || conn.chains.is_empty() {
+                    continue;
+                }
+                let main_chain = conn.chains[0].as_ref();
+                let is_vpn = main_chain != "DIRECT"
+                    && main_chain != "REJECT"
+                    && !main_chain.starts_with("⚡ ByeDPI")
+                    && !main_chain.starts_with("⚡ NFQWS");
+                if is_vpn && is_russian_domain(host) {
+                    let chain_joined = conn
+                        .chains
+                        .iter()
+                        .map(|s| s.as_ref())
+                        .collect::<Vec<&str>>()
+                        .join(" -> ");
+                    out.push((
+                        host.to_string(),
+                        chain_joined,
+                        conn.rule.as_ref().to_string(),
+                    ));
+                }
+            }
+            out
         };
-        let Some(conns) = val.get("connections").and_then(|c| c.as_array()) else {
-            return;
-        };
-        if conns.is_empty() {
+        drop(resp);
+
+        if candidates.is_empty() {
             return;
         }
 
@@ -84,37 +134,15 @@ impl BackgroundUpdater {
         }
 
         let mut new_lines = String::new();
-        for conn in conns {
-            let host = conn
-                .get("metadata")
-                .and_then(|m| m.get("host"))
-                .and_then(|h| h.as_str())
-                .unwrap_or("");
-            let chains: Vec<&str> = conn
-                .get("chains")
-                .and_then(|c| c.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
-                .unwrap_or_default();
-            let rule = conn.get("rule").and_then(|r| r.as_str()).unwrap_or("");
-            if host.is_empty() || chains.is_empty() {
-                continue;
-            }
-            let main_chain = chains[0];
-            let is_vpn = main_chain != "DIRECT"
-                && main_chain != "REJECT"
-                && !main_chain.starts_with("⚡ ByeDPI")
-                && !main_chain.starts_with("⚡ NFQWS");
-            if is_vpn && is_russian_domain(host) && !existing.contains(host) {
+        for (host, chain_str, rule) in candidates {
+            if !existing.contains(&host) {
                 let ts = Local::now().format("%Y-%m-%d %H:%M:%S");
                 let line = format!(
                     "[{}] ВНИМАНИЕ: Домен {} пошел через VPN! Цепочка: {} | Правило: {}\n",
-                    ts,
-                    host,
-                    chains.join(" -> "),
-                    rule
+                    ts, host, chain_str, rule
                 );
                 new_lines.push_str(&line);
-                existing.push_str(host);
+                existing.push_str(&host);
                 existing.push('\n');
             }
         }

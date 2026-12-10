@@ -1,3 +1,7 @@
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod clients;
 mod config;
 mod dns;
@@ -19,12 +23,9 @@ use crate::updater_bg::BackgroundUpdater;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use tower_http::compression::CompressionLayer;
 
 fn main() {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_stack_size(512 * 1024)
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("Failed to initialize Tokio runtime");
@@ -56,7 +57,7 @@ async fn async_main() {
         ping_cache: Arc::new(Mutex::new(HashMap::new())),
     };
 
-    let app = build_router(state).layer(CompressionLayer::new());
+    let app = build_router(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
     let listener = match tokio::net::TcpListener::bind(addr).await {

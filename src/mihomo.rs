@@ -2,13 +2,22 @@ use crate::config::{extract_mihomo_controller_settings, AppConfig};
 use reqwest::{Client, Method, Response};
 use serde_json::Value;
 use std::fs;
-use std::time::Duration;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+struct CachedEndpoint {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+    len: u64,
+    endpoint: (String, u16, Option<String>),
+}
 
 #[derive(Clone)]
 pub struct MihomoClient {
     http: Client,
-    stream_http: Client,
     cfg: AppConfig,
+    endpoint_cache: Arc<Mutex<Option<CachedEndpoint>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -21,19 +30,15 @@ impl MihomoClient {
     pub fn new(cfg: AppConfig) -> Self {
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(3))
-            .pool_max_idle_per_host(4)
-            .build()
-            .unwrap_or_else(|_| Client::new());
-
-        let stream_http = Client::builder()
-            .connect_timeout(Duration::from_secs(3))
+            .pool_max_idle_per_host(2)
+            .pool_idle_timeout(Duration::from_secs(30))
             .build()
             .unwrap_or_else(|_| Client::new());
 
         Self {
             http,
-            stream_http,
             cfg,
+            endpoint_cache: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -43,11 +48,36 @@ impl MihomoClient {
 
     pub fn controller_endpoint(&self) -> (String, u16, Option<String>) {
         let active = self.cfg.active_config_path();
-        if let Ok(yaml) = fs::read_to_string(active) {
+        let meta = fs::metadata(&active).ok();
+        let mtime = meta.as_ref().and_then(|m| m.modified().ok());
+        let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+
+        {
+            let guard = self.endpoint_cache.lock().unwrap();
+            if let Some(ref cached) = *guard {
+                if cached.path == active && cached.mtime == mtime && cached.len == len {
+                    return cached.endpoint.clone();
+                }
+            }
+        }
+
+        let endpoint = if let Ok(yaml) = fs::read_to_string(&active) {
             extract_mihomo_controller_settings(&yaml)
         } else {
             extract_mihomo_controller_settings("")
+        };
+
+        {
+            let mut guard = self.endpoint_cache.lock().unwrap();
+            *guard = Some(CachedEndpoint {
+                path: active,
+                mtime,
+                len,
+                endpoint: endpoint.clone(),
+            });
         }
+
+        endpoint
     }
 
     pub async fn request(
@@ -89,7 +119,7 @@ impl MihomoClient {
         let (host, port, secret) = self.controller_endpoint();
         let url = format!("http://{}:{}{}", host, port, endpoint);
 
-        let mut req = self.stream_http.get(&url);
+        let mut req = self.http.get(&url);
         if let Some(sec) = secret {
             if !sec.is_empty() {
                 req = req.header("Authorization", format!("Bearer {}", sec));

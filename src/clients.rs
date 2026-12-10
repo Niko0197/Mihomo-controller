@@ -5,6 +5,7 @@ use chrono::Local;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::net::IpAddr;
@@ -97,6 +98,41 @@ pub struct ClientView {
     pub alt_ips: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct ConnSnapshot<'a> {
+    #[serde(borrow, default)]
+    connections: Vec<ConnLite<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ConnLite<'a> {
+    #[serde(borrow)]
+    id: Cow<'a, str>,
+    #[serde(default)]
+    download: u64,
+    #[serde(default)]
+    upload: u64,
+    #[serde(borrow, default)]
+    chains: Vec<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    metadata: ConnMetaLite<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct ConnMetaLite<'a> {
+    #[serde(borrow, rename = "sourceIP", default)]
+    source_ip: Cow<'a, str>,
+}
+
+fn hash_conn_id(id: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in id.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 struct TrackedConn {
     download: u64,
     upload: u64,
@@ -109,7 +145,7 @@ struct ClientsState {
     last_saved_traffic: HashMap<String, TrafficBucket>,
     current_speeds: HashMap<String, (u64, u64)>,
     ip_to_mac: HashMap<String, String>,
-    tracked_conns: HashMap<String, TrackedConn>,
+    tracked_conns: HashMap<u64, TrackedConn>,
     cached_hotspot: Vec<HotspotHost>,
     last_hotspot_fetch: Option<Instant>,
     cached_arp: Vec<ArpEntry>,
@@ -153,7 +189,7 @@ impl ClientsManager {
         let mgr_poll = Arc::clone(&mgr);
         tokio::spawn(async move {
             let mut last_poll = Instant::now();
-            let mut interval = tokio::time::interval(Duration::from_secs(3));
+            let mut interval = tokio::time::interval(Duration::from_secs(10));
             loop {
                 interval.tick().await;
                 let now = Instant::now();
@@ -183,58 +219,55 @@ impl ClientsManager {
         if resp.status != 200 {
             return;
         }
-        let Ok(val) = serde_json::from_str::<Value>(&resp.body) else {
+        let Ok(snapshot) = serde_json::from_str::<ConnSnapshot>(&resp.body) else {
             return;
         };
-        let Some(conns) = val.get("connections").and_then(|c| c.as_array()) else {
+        if snapshot.connections.is_empty() {
+            let mut st = self.state.lock().unwrap();
+            st.tracked_conns.clear();
+            if st.tracked_conns.capacity() > 128 {
+                st.tracked_conns.shrink_to(64);
+            }
+            st.current_speeds.clear();
             return;
-        };
+        }
 
         let mut st = self.state.lock().unwrap();
-        let mut active_ids = HashSet::with_capacity(conns.len());
+        let mut active_ids = HashSet::with_capacity(snapshot.connections.len());
         let mut speeds_tick: HashMap<String, (u64, u64)> = HashMap::new();
         let router_ips = st.router_ips.clone();
 
-        for conn in conns {
-            let Some(id) = conn.get("id").and_then(|v| v.as_str()) else {
+        for conn in &snapshot.connections {
+            let id_ref = conn.id.as_ref();
+            let ip_raw = conn.metadata.source_ip.as_ref();
+            if id_ref.is_empty() || ip_raw.is_empty() {
                 continue;
-            };
-            let Some(ip_raw) = conn
-                .get("metadata")
-                .and_then(|m| m.get("sourceIP"))
-                .and_then(|s| s.as_str())
-            else {
-                continue;
-            };
-            let ip = ip_raw.strip_prefix("::ffff:").unwrap_or(ip_raw).to_string();
-            if ip.is_empty() || is_router_or_loopback(&ip, &router_ips) {
+            }
+            let ip = ip_raw.strip_prefix("::ffff:").unwrap_or(ip_raw);
+            if ip.is_empty() || is_router_or_loopback(ip, &router_ips) {
                 continue;
             }
 
-            active_ids.insert(id.to_string());
+            let id_hash = hash_conn_id(id_ref);
+            active_ids.insert(id_hash);
 
-            let dl = conn.get("download").and_then(|v| v.as_u64()).unwrap_or(0);
-            let ul = conn.get("upload").and_then(|v| v.as_u64()).unwrap_or(0);
+            let dl = conn.download;
+            let ul = conn.upload;
 
             // In Mihomo, chains[0] is the actual outbound node (DIRECT, REJECT, ByeDPI, or VPN proxy)
-            let chains = conn
-                .get("chains")
-                .and_then(|c| c.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|x| x.as_str())
-                        .collect::<Vec<&str>>()
+            let is_vpn = conn
+                .chains
+                .first()
+                .map(|main| {
+                    let m = main.as_ref();
+                    m != "DIRECT"
+                        && m != "REJECT"
+                        && !m.starts_with("⚡ ByeDPI")
+                        && !m.starts_with("⚡ NFQWS")
                 })
-                .unwrap_or_default();
+                .unwrap_or(false);
 
-            let is_vpn = chains.first().map(|main| {
-                *main != "DIRECT"
-                    && *main != "REJECT"
-                    && !main.starts_with("⚡ ByeDPI")
-                    && !main.starts_with("⚡ NFQWS")
-            }).unwrap_or(false);
-
-            let (d_dl, d_ul) = if let Some(prev) = st.tracked_conns.get_mut(id) {
+            let (d_dl, d_ul) = if let Some(prev) = st.tracked_conns.get_mut(&id_hash) {
                 let d_d = dl.saturating_sub(prev.download);
                 let d_u = ul.saturating_sub(prev.upload);
                 prev.download = dl;
@@ -242,7 +275,7 @@ impl ClientsManager {
                 (d_d, d_u)
             } else {
                 st.tracked_conns.insert(
-                    id.to_string(),
+                    id_hash,
                     TrackedConn {
                         download: dl,
                         upload: ul,
@@ -251,21 +284,44 @@ impl ClientsManager {
                 (dl, ul)
             };
 
-            let accum = st.cumulative_traffic.entry(ip.clone()).or_default();
-            if is_vpn {
-                accum.vpn_download = accum.vpn_download.saturating_add(d_dl);
-                accum.vpn_upload = accum.vpn_upload.saturating_add(d_ul);
-            } else {
-                accum.direct_download = accum.direct_download.saturating_add(d_dl);
-                accum.direct_upload = accum.direct_upload.saturating_add(d_ul);
-            }
+            if d_dl > 0 || d_ul > 0 {
+                if let Some(accum) = st.cumulative_traffic.get_mut(ip) {
+                    if is_vpn {
+                        accum.vpn_download = accum.vpn_download.saturating_add(d_dl);
+                        accum.vpn_upload = accum.vpn_upload.saturating_add(d_ul);
+                    } else {
+                        accum.direct_download = accum.direct_download.saturating_add(d_dl);
+                        accum.direct_upload = accum.direct_upload.saturating_add(d_ul);
+                    }
+                } else {
+                    let mut accum = TrafficBucket::default();
+                    if is_vpn {
+                        accum.vpn_download = d_dl;
+                        accum.vpn_upload = d_ul;
+                    } else {
+                        accum.direct_download = d_dl;
+                        accum.direct_upload = d_ul;
+                    }
+                    st.cumulative_traffic.insert(ip.to_string(), accum);
+                }
 
-            let spd = speeds_tick.entry(ip).or_insert((0, 0));
-            spd.0 = spd.0.saturating_add(d_dl);
-            spd.1 = spd.1.saturating_add(d_ul);
+                if let Some(spd) = speeds_tick.get_mut(ip) {
+                    spd.0 = spd.0.saturating_add(d_dl);
+                    spd.1 = spd.1.saturating_add(d_ul);
+                } else {
+                    speeds_tick.insert(ip.to_string(), (d_dl, d_ul));
+                }
+            } else if !st.cumulative_traffic.contains_key(ip) {
+                st.cumulative_traffic.insert(ip.to_string(), TrafficBucket::default());
+            }
         }
 
         st.tracked_conns.retain(|id, _| active_ids.contains(id));
+        if st.tracked_conns.capacity() > 256 && st.tracked_conns.capacity() > st.tracked_conns.len() * 4 {
+            let target = st.tracked_conns.len().max(64);
+            st.tracked_conns.shrink_to(target);
+        }
+
         st.current_speeds.clear();
         for (ip, (down_b, up_b)) in speeds_tick {
             st.current_speeds.insert(
@@ -984,26 +1040,29 @@ impl ClientsManager {
         if resp.status != 200 {
             return;
         }
-        let Ok(val) = serde_json::from_str::<Value>(&resp.body) else {
-            return;
+        let ids_to_close: Vec<String> = {
+            let Ok(snapshot) = serde_json::from_str::<ConnSnapshot>(&resp.body) else {
+                return;
+            };
+            snapshot
+                .connections
+                .into_iter()
+                .filter(|c| {
+                    let src = c.metadata.source_ip.as_ref();
+                    let normalized = src.strip_prefix("::ffff:").unwrap_or(src);
+                    normalized == target_ip
+                })
+                .filter(|c| !c.id.is_empty())
+                .map(|c| c.id.into_owned())
+                .collect()
         };
-        let Some(conns) = val.get("connections").and_then(|c| c.as_array()) else {
-            return;
-        };
-        for c in conns {
-            let src = c
-                .get("metadata")
-                .and_then(|m| m.get("sourceIP"))
-                .and_then(|s| s.as_str())
-                .unwrap_or("");
-            if src == target_ip || src == format!("::ffff:{}", target_ip) {
-                if let Some(id) = c.get("id").and_then(|x| x.as_str()) {
-                    let _ = self
-                        .mihomo
-                        .request(Method::DELETE, &format!("/connections/{}", id), None, 2000)
-                        .await;
-                }
-            }
+        drop(resp);
+
+        for id in ids_to_close {
+            let _ = self
+                .mihomo
+                .request(Method::DELETE, &format!("/connections/{}", id), None, 2000)
+                .await;
         }
     }
 }
@@ -1331,5 +1390,34 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert_eq!(entries[0].ip, "192.168.1.10");
         assert_eq!(entries[0].mac, "AA:BB:CC:11:22:33");
         assert!(entries[0].reachable);
+    }
+
+    #[test]
+    fn deserializes_zero_copy_conn_snapshot_and_hashes_ids() {
+        let raw = r#"{
+          "connections": [
+            {
+              "id": "conn-1",
+              "download": 1200,
+              "upload": 340,
+              "chains": ["🚀Auto\u002dBest", "DIRECT"],
+              "metadata": { "sourceIP": "::ffff:192.168.1.50", "host": "example.com" }
+            },
+            {
+              "id": "conn-2",
+              "download": 500,
+              "upload": 100,
+              "chains": ["DIRECT"],
+              "metadata": { "sourceIP": "192.168.1.51" }
+            }
+          ]
+        }"#;
+        let snap: ConnSnapshot = serde_json::from_str(raw).unwrap();
+        assert_eq!(snap.connections.len(), 2);
+        assert_eq!(snap.connections[0].id.as_ref(), "conn-1");
+        assert_eq!(snap.connections[0].chains[0].as_ref(), "🚀Auto-Best");
+        assert_eq!(snap.connections[0].metadata.source_ip.as_ref(), "::ffff:192.168.1.50");
+        assert_ne!(hash_conn_id("conn-1"), hash_conn_id("conn-2"));
+        assert_eq!(hash_conn_id("conn-1"), hash_conn_id("conn-1"));
     }
 }

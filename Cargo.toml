@@ -6,8 +6,7 @@ description = "Ultra-lightweight Rust + React controller for Mihomo (XKeen) on K
 
 [dependencies]
 axum = { version = "0.7", features = ["macros"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "signal", "fs", "io-util"] }
-tower-http = { version = "0.6", features = ["compression-gzip", "cors"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync", "process", "signal", "fs", "io-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -20,6 +19,9 @@ flate2 = "1"
 futures-util = "0.3"
 url = "2"
 urlencoding = "2"
+
+[target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
 
 [profile.release]
 opt-level = "z"
