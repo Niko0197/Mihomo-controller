@@ -1,25 +1,16 @@
-# Логи и временные файлы
-*.log
+target/
+dist/*
+!dist/mihomo-controller-aarch64
+frontend/node_modules/
+frontend/dist/
 logs/
-*.txt
-*.pid
+*.log
 *.bak
 *.tmp_bak
-smart_unblock_db.json
 clients_db.json
-tor_bridges.json
-updater_state.json
 traffic_db.json
 dpi_settings.json
 app_mode.json
-test_dpi.js
-clients_rules.yaml
-rules/clients_*.yaml
-
-# Системные папки
-node_modules/
-proxy_providers/
-.idea/
-.vscode/
+updater_state.json
+tor_bridges.json
 .DS_Store
-Thumbs.db

@@ -17,17 +17,52 @@ external-ui: ./zash
 external-ui-url: "https://github.com/Zephyruso/zashboard/releases/latest/download/dist-cdn-fonts.zip"
 find-process-mode: off
 profile: { store-selected: true }
-sniffer: { enable: true, sniff: { HTTP: { ports: [80, 8080] }, TLS: { ports: [443, 8443] } }, skip-dst-address: [rule-set:telegram@ipcidr] }
+sniffer:
+  enable: true
+  force-dns-mapping: true
+  parse-pure-ip: true
+  sniff:
+    HTTP: { ports: [80, 8080] }
+    TLS: { ports: [443, 8443] }
+  skip-dst-address: [rule-set:telegram@ipcidr]
+  skip-domain:
+    - 'Mijia Cloud'
+    - '+.push.apple.com'
+    - '+.lan'
+    - '+.local'
 
 dns:
   enable: true
   ipv6: false
+  use-hosts: true
   enhanced-mode: redir-host
   listen: 127.0.0.1:1053
+  default-nameserver:
+    - 94.140.14.14
+    - 77.88.8.8
+    - 1.1.1.1
   nameserver:
     - https://dns.adguard-dns.com/dns-query
     - 94.140.14.14
     - 94.140.15.15
+  fake-ip-filter:
+    - '*.lan'
+    - '*.local'
+    - '*.arpa'
+    - '*.keenetic.io'
+    - '*.keenetic.net'
+    - 'my.keenetic.net'
+    - '+.msftconnecttest.com'
+    - '+.msftncsi.com'
+    - 'captive.apple.com'
+    - 'connectivitycheck.gstatic.com'
+    - 'connectivitycheck.android.com'
+    - 'clients3.google.com'
+    - 'clients4.google.com'
+    - 'detectportal.firefox.com'
+    - 'time.*.com'
+    - 'ntp.*.com'
+    - '+.pool.ntp.org'
   fallback:
     - 77.88.8.8
     - 77.88.8.1
@@ -408,10 +443,46 @@ rule-providers:
       - DOMAIN-SUFFIX,2ip.io
 # --- Правила ---
 rules:
-  - GEOSITE,category-ru,DIRECT
+  # === LAN / LOCAL / DHCP / mDNS / NTP BYPASS (TOP PRIORITY FOR WI-FI) ===
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - IP-CIDR,224.0.0.0/4,DIRECT,no-resolve
+  - IP-CIDR,240.0.0.0/4,DIRECT,no-resolve
+  - IP-CIDR,255.255.255.255/32,DIRECT,no-resolve
+  - IP-CIDR6,::1/128,DIRECT,no-resolve
+  - IP-CIDR6,fc00::/7,DIRECT,no-resolve
+  - IP-CIDR6,fe80::/10,DIRECT,no-resolve
+  - AND,((NETWORK,UDP),(OR,((DST-PORT,67),(DST-PORT,68),(DST-PORT,5353),(DST-PORT,123),(DST-PORT,1900)))),DIRECT
+  - DOMAIN-SUFFIX,lan,DIRECT
+  - DOMAIN-SUFFIX,local,DIRECT
+  - DOMAIN-SUFFIX,arpa,DIRECT
+  - DOMAIN-SUFFIX,keenetic.io,DIRECT
+  - DOMAIN-SUFFIX,keenetic.net,DIRECT
+  - DOMAIN,my.keenetic.net,DIRECT
+
+  # === OS CAPTIVE PORTAL / WI-FI CONNECTIVITY CHECKS (PREVENT "NO INTERNET" DROP) ===
+  - DOMAIN,captive.apple.com,DIRECT
+  - DOMAIN,gspe1-ssl.ls.apple.com,DIRECT
+  - DOMAIN,connectivitycheck.gstatic.com,DIRECT
+  - DOMAIN,connectivitycheck.android.com,DIRECT
+  - DOMAIN,clients3.google.com,DIRECT
+  - DOMAIN,clients4.google.com,DIRECT
+  - DOMAIN,www.msftconnecttest.com,DIRECT
+  - DOMAIN,www.msftncsi.com,DIRECT
+  - DOMAIN,dns.msftncsi.com,DIRECT
+  - DOMAIN,detectportal.firefox.com,DIRECT
+  - DOMAIN,nmcheck.gnome.org,DIRECT
+  - DOMAIN,connect.rom.miui.com,DIRECT
+  - DOMAIN,connectivitycheck.platform.hicloud.com,DIRECT
+
+  - RULE-SET,category-ru@domain,DIRECT
   - RULE-SET,geoip-ru,DIRECT,no-resolve
   - DOMAIN-SUFFIX,accounts.google.ru,🚀Auto-Best
-  # === SECURITY / BLOCKLISTS (TOP PRIORITY) ===
+  # === SECURITY / BLOCKLISTS ===
   - AND,((DST-PORT,443),(NETWORK,UDP)),REJECT # Блокировка QUIC
   - AND,((NETWORK,UDP),(OR,((DST-PORT,135),(DST-PORT,137),(DST-PORT,138),(DST-PORT,139)))),REJECT # Блокировка NetBIOS
   - RULE-SET,adlist@domain,REJECT
@@ -460,21 +531,9 @@ rules:
   - DOMAIN-KEYWORD,tracker,DIRECT
   - DOMAIN-KEYWORD,announce,DIRECT
 
-  # === LAN / LOCAL BYPASS ===
-  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
-  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
-  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
-  - IP-CIDR,224.0.0.0/4,DIRECT,no-resolve
-  - IP-CIDR,240.0.0.0/4,DIRECT,no-resolve
-  - IP-CIDR6,::1/128,DIRECT,no-resolve
-  - IP-CIDR6,fc00::/7,DIRECT,no-resolve
-  - IP-CIDR6,fe80::/10,DIRECT,no-resolve
-
   # === RU-ДОМЕНЫ И IP - НАПРЯМУЮ ===
-  - GEOSITE,category-ru,DIRECT
-  - GEOIP,ru,DIRECT
+  - RULE-SET,category-ru@domain,DIRECT
+  - RULE-SET,geoip-ru,DIRECT,no-resolve
   - DOMAIN-SUFFIX,ru,DIRECT
   - DOMAIN-SUFFIX,su,DIRECT
   - DOMAIN-SUFFIX,xn--p1ai,DIRECT # .рф

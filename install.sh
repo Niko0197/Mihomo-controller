@@ -1,226 +1,125 @@
 #!/bin/sh
 
-# ============================================
-#   Mihomo Controller — Установка / Обновление
-# ============================================
+# =====================================================================
+#   Mihomo Controller (Rust + React) — Установка / Обновление
+#   Целевое устройство: Keenetic Ultra KN-1812 (aarch64) + Entware + XKeen
+# =====================================================================
 
 GITHUB_USER="Niko0197"
 REPO_NAME="Mihomo-controller"
 BRANCH="${BRANCH:-main}"
+RAW_BASE="https://raw.githubusercontent.com/${GITHUB_USER}/${REPO_NAME}/${BRANCH}"
 
 INSTALL_DIR="/opt/root/mihomo-controller"
 INIT_SCRIPT="/opt/etc/init.d/S99mihomo-controller"
-TEMP_TAR="/tmp/mihomo-controller.tar.gz"
-TEMP_DIR="/tmp/$REPO_NAME-$BRANCH"
-
-# Определение режима (install / update)
-MODE="install"
-if [ -d "$INSTALL_DIR" ] && [ -f "$INSTALL_DIR/server.js" ]; then
-    MODE="update"
-fi
-
-# Принудительный режим через аргумент
-if [ "$1" = "update" ]; then
-    MODE="update"
-elif [ "$1" = "install" ]; then
-    MODE="install"
-fi
+BIN_NAME="mihomo-controller"
+SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo "")"
 
 echo "========================================="
-if [ "$MODE" = "update" ]; then
-    echo "   Обновление Mihomo Controller"
-else
-    echo "   Установка Mihomo Controller на Keenetic"
-fi
+echo "   Установка Mihomo Controller (Rust)"
 echo "========================================="
 
 # 1. Проверка Entware
 if [ ! -d "/opt" ]; then
-    echo "✗ Ошибка: Entware не обнаружен! Убедитесь, что Entware установлен на роутере."
+    echo "✗ Ошибка: Entware (/opt) не обнаружен!"
     exit 1
 fi
 
-# 2. Установка зависимостей (только при install)
-if [ "$MODE" = "install" ]; then
-    echo "→ Шаг 1: Проверка и установка зависимостей (Node.js, curl, tar, gzip, ca-certificates)..."
-    opkg update
+# 2. Базовые утилиты (без Node.js!)
+echo "→ Шаг 1: Проверка базовых утилит (curl, tar, gzip)..."
+for PKG in curl tar gzip; do
+    if ! command -v "$PKG" >/dev/null 2>&1; then
+        opkg update >/dev/null 2>&1 || true
+        opkg install "$PKG" 2>/dev/null || true
+    fi
+done
 
-    for PKG in node curl tar gzip ca-certificates; do
-        if [ "$PKG" = "ca-certificates" ]; then
-            opkg install ca-certificates 2>/dev/null || true
-        elif ! command -v "$PKG" >/dev/null 2>&1; then
-            echo "  Устанавливаем $PKG..."
-            opkg install "$PKG"
-        fi
-    done
+# 3. Остановка старой службы при обновлении
+if [ -f "$INIT_SCRIPT" ]; then
+    echo "→ Останавливаем текущую службу $INIT_SCRIPT..."
+    "$INIT_SCRIPT" stop 2>/dev/null || true
+    sleep 1
+fi
+killall "$BIN_NAME" 2>/dev/null || true
+
+# 4. Установка бинарника Rust в $INSTALL_DIR
+mkdir -p "$INSTALL_DIR/logs" /opt/etc/mihomo/proxy_providers /opt/etc/mihomo/rules /opt/bin /opt/var/run
+
+SRC_BIN=""
+for CAND in \
+    "$SCRIPT_DIR/dist/mihomo-controller-aarch64" \
+    "$SCRIPT_DIR/target/aarch64-unknown-linux-musl/release/$BIN_NAME" \
+    "$SCRIPT_DIR/$BIN_NAME"; do
+    if [ -n "$CAND" ] && [ -f "$CAND" ]; then
+        SRC_BIN="$CAND"
+        break
+    fi
+done
+
+if [ -n "$SRC_BIN" ]; then
+    if [ "$SRC_BIN" != "$INSTALL_DIR/$BIN_NAME" ]; then
+        cp -f "$SRC_BIN" "$INSTALL_DIR/$BIN_NAME"
+    fi
+    chmod +x "$INSTALL_DIR/$BIN_NAME"
+    echo "  ✓ Установлен локальный бинарник: $INSTALL_DIR/$BIN_NAME"
 else
-    echo "→ Шаг 1: Зависимости уже установлены, пропускаем."
+    echo "→ Локальный бинарник не найден — скачиваем готовый aarch64 бинарник с GitHub ($BRANCH)..."
+    if curl -fSL "${RAW_BASE}/dist/mihomo-controller-aarch64" -o "$INSTALL_DIR/${BIN_NAME}.tmp" && [ -s "$INSTALL_DIR/${BIN_NAME}.tmp" ]; then
+        mv -f "$INSTALL_DIR/${BIN_NAME}.tmp" "$INSTALL_DIR/$BIN_NAME"
+        chmod +x "$INSTALL_DIR/$BIN_NAME"
+        echo "  ✓ Скачан и установлен бинарник: $INSTALL_DIR/$BIN_NAME"
+    else
+        rm -f "$INSTALL_DIR/${BIN_NAME}.tmp"
+        echo "✗ Ошибка: не удалось скачать бинарник с ${RAW_BASE}/dist/mihomo-controller-aarch64"
+        exit 1
+    fi
 fi
 
-# 3. Скачивание исходников
-echo "→ Шаг 2: Скачивание Mihomo Controller с GitHub..."
-mkdir -p /opt/root
-
-curl -sL "https://github.com/$GITHUB_USER/$REPO_NAME/archive/refs/heads/$BRANCH.tar.gz" -o "$TEMP_TAR"
-
-if [ ! -f "$TEMP_TAR" ]; then
-    echo "✗ Ошибка: Не удалось скачать файлы с GitHub."
-    exit 1
+# Скачиваем/копируем вспомогательные файлы (clients_rules.yaml, uninstall.sh)
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/clients_rules.yaml" ] && [ ! -f "$INSTALL_DIR/clients_rules.yaml" ]; then
+    cp -f "$SCRIPT_DIR/clients_rules.yaml" "$INSTALL_DIR/clients_rules.yaml"
+elif [ ! -f "$INSTALL_DIR/clients_rules.yaml" ]; then
+    curl -fsSL "${RAW_BASE}/clients_rules.yaml" -o "$INSTALL_DIR/clients_rules.yaml" 2>/dev/null || true
 fi
 
-# Распаковываем во временную директорию
-rm -rf "$TEMP_DIR"
-tar -xzf "$TEMP_TAR" -C /tmp/
-rm -f "$TEMP_TAR"
-
-if [ ! -d "$TEMP_DIR" ]; then
-    echo "✗ Ошибка: Не удалось распаковать архив."
-    exit 1
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/uninstall.sh" ] && [ "$SCRIPT_DIR" != "$INSTALL_DIR" ]; then
+    cp -f "$SCRIPT_DIR/uninstall.sh" "$INSTALL_DIR/uninstall.sh"
+    chmod +x "$INSTALL_DIR/uninstall.sh"
+elif [ ! -f "$INSTALL_DIR/uninstall.sh" ]; then
+    curl -fsSL "${RAW_BASE}/uninstall.sh" -o "$INSTALL_DIR/uninstall.sh" 2>/dev/null && chmod +x "$INSTALL_DIR/uninstall.sh" || true
 fi
 
-# 4. Установка или обновление файлов проекта
-if [ "$MODE" = "update" ]; then
-    echo "→ Шаг 3: Обновление файлов (пользовательские данные сохраняются)..."
-
-    # Останавливаем службу перед обновлением
-    if [ -f "$INIT_SCRIPT" ]; then
-        echo "  Останавливаем службу..."
-        "$INIT_SCRIPT" stop 2>/dev/null
-        sleep 1
-    fi
-
-    # Обновляем только код приложения, НЕ трогая пользовательские данные
-    for FILE in server.js panel_logger.js updater.js clients_manager.js system_stats.js yaml_utils.js dpi_manager.js install.sh uninstall.sh; do
-        if [ -f "$TEMP_DIR/$FILE" ]; then
-            cp -f "$TEMP_DIR/$FILE" "$INSTALL_DIR/$FILE"
-            echo "  ✓ Обновлён: $FILE"
-        fi
-    done
-
-    # Обновляем фронтенд полностью
-    if [ -d "$TEMP_DIR/public" ]; then
-        rm -rf "$INSTALL_DIR/public"
-        cp -rf "$TEMP_DIR/public" "$INSTALL_DIR/public"
-        echo "  ✓ Обновлён: public/ (веб-интерфейс)"
-    fi
-
-    if [ -f "$TEMP_DIR/README.md" ]; then
-        cp -f "$TEMP_DIR/README.md" "$INSTALL_DIR/README.md"
-    fi
-
-    if [ -f "$TEMP_DIR/.gitignore" ]; then
-        cp -f "$TEMP_DIR/.gitignore" "$INSTALL_DIR/.gitignore"
-    fi
-
-    echo ""
-    echo "  Сохранены без изменений:"
-    echo "    • clients_db.json (база клиентов)"
-    echo "    • clients_rules.yaml (правила устройств)"
-    echo "    • app_mode.json (режим работы роутера)"
-    echo "    • traffic_db.json (статистика трафика)"
-    echo "    • dpi_settings.json (настройки DPI и замочков)"
-    echo "    • log.txt, *.log (логи)"
-    echo "    • /opt/etc/mihomo/config.yaml (текущая конфигурация)"
-
-else
-    echo "→ Шаг 3: Чистая установка..."
-
-    rm -rf "$INSTALL_DIR"
-    mv "$TEMP_DIR" "$INSTALL_DIR"
-
-    echo "  ✓ Файлы установлены в $INSTALL_DIR"
-fi
-
-rm -rf "$TEMP_DIR"
-
-# 5. Установка и настройка встроенного DPI-Bypass (ByeDPI SOCKS5)
-echo "→ Шаг 4: Настройка встроенного DPI-Bypass для YouTube (2 независимых службы SOCKS5)..."
-
-# Точное определение архитектуры через opkg и uname
+# 5. Настройка ByeDPI (ciadpi-1 / ciadpi-2) для aarch64 и др. архитектур
+echo "→ Шаг 2: Проверка и настройка ByeDPI (слоты 10805 / 10806)..."
 OPKG_ARCH=$(opkg print-architecture 2>/dev/null | grep -v 'arch all' | sort -k3 -n | tail -n1 | awk '{print $2}')
 UNAME_M=$(uname -m 2>/dev/null)
-
-DPI_ARCH=""
-case "$OPKG_ARCH" in
+DPI_ARCH="aarch64"
+case "${OPKG_ARCH:-$UNAME_M}" in
     aarch64*|arm64*) DPI_ARCH="aarch64" ;;
-    armv7*|armhf*|cortex*) DPI_ARCH="armv7l" ;;
-    armv6*) DPI_ARCH="armv6" ;;
+    armv7*|armhf*) DPI_ARCH="armv7l" ;;
     mipsel*|mipsle*) DPI_ARCH="mipsel" ;;
     mips*) DPI_ARCH="mips" ;;
     x86_64*|amd64*) DPI_ARCH="x86_64" ;;
-    i*86) DPI_ARCH="i686" ;;
 esac
 
-if [ -z "$DPI_ARCH" ]; then
-    case "$UNAME_M" in
-        aarch64|arm64) DPI_ARCH="aarch64" ;;
-        armv7*|armhf) DPI_ARCH="armv7l" ;;
-        armv6*) DPI_ARCH="armv6" ;;
-        mipsel|mipsle) DPI_ARCH="mipsel" ;;
-        mips*) DPI_ARCH="mipsel" ;; # Для роутеров Keenetic MIPS дефолт - mipsel (MT7621/MT7628)
-        x86_64|amd64) DPI_ARCH="x86_64" ;;
-        i*86) DPI_ARCH="i686" ;;
-        *) DPI_ARCH="aarch64" ;;
-    esac
-fi
-
-echo "  Определена целевая архитектура: $DPI_ARCH"
-mkdir -p /opt/bin /opt/var/run
-
-NEED_DOWNLOAD=1
-if [ -f "/opt/bin/ciadpi" ]; then
-    if /opt/bin/ciadpi -h >/dev/null 2>&1 || /opt/bin/ciadpi --help >/dev/null 2>&1; then
-        echo "  ✓ Установленный бинарник ByeDPI (/opt/bin/ciadpi) проверен и готов к работе."
-        NEED_DOWNLOAD=0
-    else
-        echo "  ⚠️ Текущий бинарник ciadpi поврежден или не соответствует архитектуре, перескачиваем..."
-        rm -f /opt/bin/ciadpi
-    fi
-fi
-
-if [ "$NEED_DOWNLOAD" -eq 1 ]; then
-    echo "  Скачиваем ByeDPI демон для архитектуры $DPI_ARCH..."
+if [ ! -f "/opt/bin/ciadpi" ] || ! /opt/bin/ciadpi -h >/dev/null 2>&1; then
+    echo "  Скачиваем ByeDPI ($DPI_ARCH)..."
     BYEDPI_URL="https://github.com/hufrea/byedpi/releases/download/v0.17.3/byedpi-17.3-${DPI_ARCH}.tar.gz"
-    curl -sSL "$BYEDPI_URL" | tar -xz -C /tmp/ 2>/dev/null
-    
+    curl -sSL "$BYEDPI_URL" | tar -xz -C /tmp/ 2>/dev/null || true
     if [ -f "/tmp/ciadpi-${DPI_ARCH}" ]; then
         mv -f "/tmp/ciadpi-${DPI_ARCH}" /opt/bin/ciadpi
     elif [ -f "/tmp/ciadpi" ]; then
         mv -f "/tmp/ciadpi" /opt/bin/ciadpi
     fi
-    chmod +x /opt/bin/ciadpi 2>/dev/null
-    
-    # Проверяем запуск скачанного бинарника
-    if /opt/bin/ciadpi -h >/dev/null 2>&1 || /opt/bin/ciadpi --help >/dev/null 2>&1; then
-        echo "  ✓ ByeDPI ($DPI_ARCH) успешно установлен и проверен на запуск."
-    else
-        echo "  ⚠️ Ошибка проверки запуска $DPI_ARCH. Пробуем альтернативные варианты сборки..."
-        if [ "$DPI_ARCH" = "mipsel" ]; then ALT_ARCH="mips"; elif [ "$DPI_ARCH" = "mips" ]; then ALT_ARCH="mipsel"; elif [ "$DPI_ARCH" = "aarch64" ]; then ALT_ARCH="armv7l"; else ALT_ARCH=""; fi
-        if [ -n "$ALT_ARCH" ]; then
-            echo "  Пробуем сборку $ALT_ARCH..."
-            curl -sSL "https://github.com/hufrea/byedpi/releases/download/v0.17.3/byedpi-17.3-${ALT_ARCH}.tar.gz" | tar -xz -C /tmp/ 2>/dev/null
-            if [ -f "/tmp/ciadpi-${ALT_ARCH}" ]; then
-                mv -f "/tmp/ciadpi-${ALT_ARCH}" /opt/bin/ciadpi
-            elif [ -f "/tmp/ciadpi" ]; then
-                mv -f "/tmp/ciadpi" /opt/bin/ciadpi
-            fi
-            chmod +x /opt/bin/ciadpi 2>/dev/null
-            if /opt/bin/ciadpi -h >/dev/null 2>&1 || /opt/bin/ciadpi --help >/dev/null 2>&1; then
-                echo "  ✓ Альтернативная сборка ByeDPI ($ALT_ARCH) успешно запустилась!"
-            fi
-        fi
-    fi
+    chmod +x /opt/bin/ciadpi 2>/dev/null || true
 fi
 
-# Создаем симлинки для независимого управления процессами
-ln -sf /opt/bin/ciadpi /opt/bin/ciadpi-1
-ln -sf /opt/bin/ciadpi /opt/bin/ciadpi-2
+if [ -f "/opt/bin/ciadpi" ]; then
+    ln -sf /opt/bin/ciadpi /opt/bin/ciadpi-1
+    ln -sf /opt/bin/ciadpi /opt/bin/ciadpi-2
 
-# Удаляем старую службу если была
-rm -f /opt/etc/init.d/S52ciadpi-youtube 2>/dev/null
-
-# 1. Служба S52ciadpi-1 (⚡ ByeDPI 1 — ТВ, порт 10805)
-cat << 'EOF' > /opt/etc/init.d/S52ciadpi-1
+    if [ ! -f /opt/etc/init.d/S52ciadpi-1 ]; then
+        cat << 'EOF' > /opt/etc/init.d/S52ciadpi-1
 #!/bin/sh
 
 ENABLED=yes
@@ -232,11 +131,12 @@ PATH=/opt/sbin:/opt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:
 
 . /opt/etc/init.d/rc.func
 EOF
-chmod +x /opt/etc/init.d/S52ciadpi-1
-/opt/etc/init.d/S52ciadpi-1 restart 2>/dev/null
+        chmod +x /opt/etc/init.d/S52ciadpi-1
+    fi
+    /opt/etc/init.d/S52ciadpi-1 restart 2>/dev/null || true
 
-# 2. Служба S53ciadpi-2 (⚡ ByeDPI 2 — Смартфоны/ПК, порт 10806)
-cat << 'EOF' > /opt/etc/init.d/S53ciadpi-2
+    if [ ! -f /opt/etc/init.d/S53ciadpi-2 ]; then
+        cat << 'EOF' > /opt/etc/init.d/S53ciadpi-2
 #!/bin/sh
 
 ENABLED=yes
@@ -248,107 +148,66 @@ PATH=/opt/sbin:/opt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:
 
 . /opt/etc/init.d/rc.func
 EOF
-chmod +x /opt/etc/init.d/S53ciadpi-2
-/opt/etc/init.d/S53ciadpi-2 restart 2>/dev/null
-
-echo "  ✓ Службы YouTube DPI-Bypass настроены и запущены (ByeDPI 1: 10805, ByeDPI 2: 10806)"
-
-# 6. Развертывание базовой конфигурации config.yaml
-echo "→ Шаг 5: Проверка и развертывание конфигурации Mihomo..."
-mkdir -p /opt/etc/mihomo/proxy_providers /opt/etc/mihomo/rules
-
-if [ "$MODE" = "install" ]; then
-    # При чистой установке развертываем готовый базовый config.yaml
-    if [ -f "/opt/etc/mihomo/config.yaml" ]; then
-        cp -f "/opt/etc/mihomo/config.yaml" "/opt/etc/mihomo/config.yaml.bak"
-        echo "  • Предыдущий config.yaml сохранен в /opt/etc/mihomo/config.yaml.bak"
+        chmod +x /opt/etc/init.d/S53ciadpi-2
     fi
-    if [ -f "$INSTALL_DIR/config.yaml" ]; then
-        cp -f "$INSTALL_DIR/config.yaml" /opt/etc/mihomo/config.yaml
+    /opt/etc/init.d/S53ciadpi-2 restart 2>/dev/null || true
+fi
+
+# 6. Конфигурация Mihomo: НИКОГДА не перезаписываем существующий рабочий config.yaml!
+echo "→ Шаг 3: Проверка конфигурации /opt/etc/mihomo/config.yaml..."
+if [ ! -f "/opt/etc/mihomo/config.yaml" ]; then
+    if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/config.yaml" ]; then
+        cp -f "$SCRIPT_DIR/config.yaml" /opt/etc/mihomo/config.yaml
         chmod 644 /opt/etc/mihomo/config.yaml
-        echo "  ✓ Развернут готовый базовый config.yaml в /opt/etc/mihomo/config.yaml"
-    elif [ -f "$INSTALL_DIR/config.example.yaml" ]; then
-        cp -f "$INSTALL_DIR/config.example.yaml" /opt/etc/mihomo/config.yaml
-        chmod 644 /opt/etc/mihomo/config.yaml
-        echo "  ✓ Развернут базовый config.yaml из шаблона config.example.yaml"
+        echo "  ✓ Развернут базовый Wi-Fi-безопасный config.yaml"
+    else
+        curl -fsSL "${RAW_BASE}/config.yaml" -o /opt/etc/mihomo/config.yaml 2>/dev/null && chmod 644 /opt/etc/mihomo/config.yaml && echo "  ✓ Скачан и развернут базовый Wi-Fi-безопасный config.yaml" || true
     fi
 else
-    # При обновлении не перезаписываем уже настроенный рабочий config.yaml
-    if [ ! -f "/opt/etc/mihomo/config.yaml" ]; then
-        if [ -f "$INSTALL_DIR/config.yaml" ]; then
-            cp -f "$INSTALL_DIR/config.yaml" /opt/etc/mihomo/config.yaml
-            chmod 644 /opt/etc/mihomo/config.yaml
-            echo "  ✓ Развернут базовый config.yaml в /opt/etc/mihomo/config.yaml"
-        fi
-    else
-        echo "  • Текущая конфигурация /opt/etc/mihomo/config.yaml сохранена без изменений"
-    fi
+    echo "  • Существующий /opt/etc/mihomo/config.yaml сохранён без изменений."
 fi
 
-# Развертывание clients_rules.yaml при его отсутствии
-if [ -f "$INSTALL_DIR/clients_rules.yaml" ] && [ ! -f "/opt/etc/mihomo/clients_rules.yaml" ]; then
+if [ ! -f "/opt/etc/mihomo/clients_rules.yaml" ] && [ -f "$INSTALL_DIR/clients_rules.yaml" ]; then
     cp -f "$INSTALL_DIR/clients_rules.yaml" /opt/etc/mihomo/clients_rules.yaml
     chmod 644 /opt/etc/mihomo/clients_rules.yaml
-    echo "  ✓ Развернут файл правил клиентов /opt/etc/mihomo/clients_rules.yaml"
 fi
 
-# Перезапуск службы Mihomo (если установлена), чтобы подхватить конфиг
-if [ -f "/opt/etc/init.d/S99mihomo" ]; then
-    /opt/etc/init.d/S99mihomo restart 2>/dev/null
-elif [ -f "/opt/etc/init.d/S99clash" ]; then
-    /opt/etc/init.d/S99clash restart 2>/dev/null
+# 7. Автоопределение службы XKeen / Mihomo (S05xkeen / S99xkeen / S99mihomo)
+XKEEN_SVC=""
+for SVC in /opt/etc/init.d/S05xkeen /opt/etc/init.d/S99xkeen /opt/etc/init.d/S99mihomo /opt/etc/init.d/S99clash; do
+    if [ -f "$SVC" ]; then
+        XKEEN_SVC="$SVC"
+        break
+    fi
+done
+if [ -n "$XKEEN_SVC" ]; then
+    echo "  ✓ Обнаружена служба ядра: $XKEEN_SVC"
 fi
 
-# 7. Создание/обновление службы автозапуска веб-панели
-echo "→ Шаг 6: Настройка службы автозапуска веб-панели..."
-
+# 8. Создание init-скрипта контроллера (без Node.js!)
+echo "→ Шаг 4: Настройка автозапуска $INIT_SCRIPT..."
 cat << 'EOF' > "$INIT_SCRIPT"
 #!/bin/sh
 
 ENABLED=yes
-PROCS=/opt/bin/node
-ARGS="/opt/root/mihomo-controller/server.js"
-PREARGS=""
+PROCS=/opt/root/mihomo-controller/mihomo-controller
+ARGS=""
+PREARGS="DATA_DIR=/opt/root/mihomo-controller"
 DESC="mihomo-controller"
 PATH=/opt/sbin:/opt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 . /opt/etc/init.d/rc.func
 EOF
-
 chmod +x "$INIT_SCRIPT"
-if [ -f "$INSTALL_DIR/uninstall.sh" ]; then
-    chmod +x "$INSTALL_DIR/uninstall.sh"
-fi
 
-# 8. Запуск веб-панели
-echo "→ Шаг 7: Запуск Mihomo Controller..."
-if [ -f "$INIT_SCRIPT" ]; then
-    "$INIT_SCRIPT" restart
-fi
+echo "→ Шаг 5: Запуск Mihomo Controller..."
+"$INIT_SCRIPT" restart
 
-# Определение локального IP-адреса роутера для вывода ссылки
 ROUTER_IP=$(ip -4 addr show br0 2>/dev/null | grep -o 'inet [0-9.]*' | head -n1 | awk '{print $2}' || true)
-if [ -z "$ROUTER_IP" ]; then
-    ROUTER_IP=$(ip route get 1.1.1.1 2>/dev/null | grep -o 'src [0-9.]*' | head -n1 | awk '{print $2}' || true)
-fi
-if [ -z "$ROUTER_IP" ]; then
-    ROUTER_IP="192.168.1.1"
-fi
+[ -z "$ROUTER_IP" ] && ROUTER_IP="192.168.1.1"
 
 echo ""
 echo "========================================="
-if [ "$MODE" = "update" ]; then
-    echo "  ✓ Обновление успешно завершено!"
-else
-    echo "  ✓ Установка успешно завершена!"
-fi
-echo ""
-echo "  YouTube DPI-Bypass: Работает из коробки (порт 10805)"
-echo "  Панель управления: http://${ROUTER_IP}:4000 (или http://127.0.0.1:4000)"
-echo ""
-if ! command -v mihomo >/dev/null 2>&1 && [ ! -f "/opt/bin/mihomo" ] && [ ! -f "/opt/etc/init.d/S99mihomo" ]; then
-    echo "  💡 Примечание: Убедитесь, что ядро Mihomo (или XKeen) установлено на роутере."
-fi
-echo "  Для полного удаления панели запустите:"
-echo "  sh -c \"\$(curl -fsSL https://raw.githubusercontent.com/$GITHUB_USER/$REPO_NAME/$BRANCH/uninstall.sh)\""
+echo "  ✓ Mihomo Controller (Rust) запущен!"
+echo "  Панель: http://${ROUTER_IP}:4000"
 echo "========================================="

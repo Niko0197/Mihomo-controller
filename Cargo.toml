@@ -1,0 +1,29 @@
+[package]
+name = "mihomo-controller"
+version = "2.0.0"
+edition = "2021"
+description = "Ultra-lightweight Rust + React controller for Mihomo (XKeen) on Keenetic aarch64 routers"
+
+[dependencies]
+axum = { version = "0.7", features = ["macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "signal", "fs", "io-util"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "cors"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "socks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rust-embed = { version = "8", features = ["compression", "mime-guess"] }
+mime_guess = "2"
+chrono = { version = "0.4", features = ["serde"] }
+base64 = "0.22"
+aes-gcm = "0.10"
+flate2 = "1"
+futures-util = "0.3"
+url = "2"
+urlencoding = "2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
