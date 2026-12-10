@@ -830,7 +830,7 @@ impl ClientsManager {
                 "# --- CLIENTS BYPASS RULES ---",
                 "# --- END CLIENTS BYPASS RULES ---",
                 &bypass_rules,
-                None,
+                BlockAnchor::AfterAdblockReject,
                 true,
             );
             update_config_rules_block(
@@ -838,7 +838,7 @@ impl ClientsManager {
                 "# --- CLIENTS ZAPRET RULES ---",
                 "# --- END CLIENTS ZAPRET RULES ---",
                 &safe_zapret,
-                Some("RULE-SET,youtube@domain"),
+                BlockAnchor::BeforeKeyword("RULE-SET,youtube@domain"),
                 false,
             );
             update_config_rules_block(
@@ -846,7 +846,7 @@ impl ClientsManager {
                 "# --- CLIENTS VPN RULES ---",
                 "# --- END CLIENTS VPN RULES ---",
                 &safe_vpn,
-                Some("MATCH,"),
+                BlockAnchor::BeforeKeyword("MATCH,"),
                 true,
             );
             let new_text = lines.join("\n");
@@ -1347,12 +1347,71 @@ fn ensure_client_markers(lines: &mut Vec<String>) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum BlockAnchor {
+    AfterAdblockReject,
+    BeforeKeyword(&'static str),
+}
+
+fn find_bypass_insert_index(lines: &[String]) -> usize {
+    let Some(rules_idx) = lines.iter().position(|l| l.trim() == "rules:") else {
+        return lines.len();
+    };
+    let mut last_ad_reject: Option<usize> = None;
+    let mut last_early_reject: Option<usize> = None;
+    let mut first_vpn_idx: Option<usize> = None;
+
+    for idx in (rules_idx + 1)..lines.len() {
+        let line = &lines[idx];
+        let trimmed = line.trim();
+        if !line.is_empty()
+            && !line.starts_with(' ')
+            && !line.starts_with('\t')
+            && !trimmed.starts_with('#')
+        {
+            break;
+        }
+        if !trimmed.starts_with('-') {
+            continue;
+        }
+        let rule_part = trimmed
+            .split('#')
+            .next()
+            .unwrap_or(trimmed)
+            .trim()
+            .to_lowercase();
+        let is_reject = rule_part.ends_with(",reject") || rule_part.contains(",reject,");
+        let is_direct = rule_part.ends_with(",direct") || rule_part.contains(",direct,");
+
+        if !is_direct && !is_reject && first_vpn_idx.is_none() {
+            first_vpn_idx = Some(idx);
+        }
+
+        if is_reject {
+            if rule_part.contains("adlist")
+                || rule_part.contains("adblock")
+                || rule_part.contains("adguard")
+                || rule_part.contains("ads")
+            {
+                last_ad_reject = Some(idx);
+            } else if first_vpn_idx.is_none() {
+                last_early_reject = Some(idx);
+            }
+        }
+    }
+
+    last_ad_reject
+        .or(last_early_reject)
+        .map(|i| i + 1)
+        .unwrap_or(rules_idx + 1)
+}
+
 fn update_config_rules_block(
     lines: &mut Vec<String>,
     start_marker: &str,
     end_marker: &str,
     new_rules: &[String],
-    insert_before_kw: Option<&str>,
+    anchor: BlockAnchor,
     keep_empty: bool,
 ) {
     loop {
@@ -1374,10 +1433,14 @@ fn update_config_rules_block(
         return;
     }
 
-    let insert_at = insert_before_kw
-        .and_then(|kw| lines.iter().position(|l| l.trim().contains(kw)))
-        .or_else(|| lines.iter().position(|l| l.trim() == "rules:").map(|i| i + 1))
-        .unwrap_or(lines.len());
+    let insert_at = match anchor {
+        BlockAnchor::AfterAdblockReject => find_bypass_insert_index(lines),
+        BlockAnchor::BeforeKeyword(kw) => lines
+            .iter()
+            .position(|l| l.trim().contains(kw))
+            .or_else(|| lines.iter().position(|l| l.trim() == "rules:").map(|i| i + 1))
+            .unwrap_or(lines.len()),
+    };
     let mut block = vec![format!("  {}", start_marker)];
     block.extend(new_rules.iter().cloned());
     block.push(format!("  {}", end_marker));
@@ -1450,6 +1513,7 @@ IP address       HW type     Flags       HW address            Mask     Device
     fn places_bypass_rules_at_top_of_rules_and_heals_duplicate_markers() {
         let initial = "\
 rules:
+  - RULE-SET,adlist@domain,REJECT
   # --- END CLIENTS ZAPRET RULES ---
   - RULE-SET,youtube@domain,YouTube
   # --- CLIENTS ZAPRET RULES ---
@@ -1470,7 +1534,7 @@ rules:
             "# --- CLIENTS BYPASS RULES ---",
             "# --- END CLIENTS BYPASS RULES ---",
             &bypass,
-            None,
+            BlockAnchor::AfterAdblockReject,
             true,
         );
         update_config_rules_block(
@@ -1478,11 +1542,14 @@ rules:
             "# --- CLIENTS ZAPRET RULES ---",
             "# --- END CLIENTS ZAPRET RULES ---",
             &[],
-            Some("RULE-SET,youtube@domain"),
+            BlockAnchor::BeforeKeyword("RULE-SET,youtube@domain"),
             false,
         );
 
-        let rules_pos = lines.iter().position(|l| l.trim() == "rules:").unwrap();
+        let adlist_pos = lines
+            .iter()
+            .position(|l| l.contains("RULE-SET,adlist@domain,REJECT"))
+            .unwrap();
         let bypass_pos = lines
             .iter()
             .position(|l| l.contains("- SRC-IP-CIDR,192.168.1.97/32,DIRECT"))
@@ -1496,7 +1563,7 @@ rules:
             .position(|l| l.contains("RULE-SET,youtube@domain,YouTube"))
             .unwrap();
 
-        assert!(bypass_pos > rules_pos);
+        assert!(adlist_pos < bypass_pos);
         assert!(bypass_pos < yt_pos);
         assert!(bypass_pos < tg_pos);
         assert!(!lines.iter().any(|l| l.contains("CLIENTS ZAPRET RULES")));

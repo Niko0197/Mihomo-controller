@@ -443,9 +443,6 @@ rule-providers:
       - DOMAIN-SUFFIX,2ip.io
 # --- Правила ---
 rules:
-  # --- CLIENTS BYPASS RULES ---
-  # --- END CLIENTS BYPASS RULES ---
-
   # === LAN / LOCAL / DHCP / mDNS / NTP BYPASS (TOP PRIORITY FOR WI-FI) ===
   - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
@@ -482,13 +479,17 @@ rules:
   - DOMAIN,connect.rom.miui.com,DIRECT
   - DOMAIN,connectivitycheck.platform.hicloud.com,DIRECT
 
+  # === ADBLOCK & SECURITY (TOP PRIORITY REJECT) ===
+  - RULE-SET,adlist@domain,REJECT
+  - AND,((DST-PORT,443),(NETWORK,UDP)),REJECT # Блокировка QUIC
+  - AND,((NETWORK,UDP),(OR,((DST-PORT,135),(DST-PORT,137),(DST-PORT,138),(DST-PORT,139)))),REJECT # Блокировка NetBIOS
+
+  # --- CLIENTS BYPASS RULES ---
+  # --- END CLIENTS BYPASS RULES ---
+
   - RULE-SET,category-ru@domain,DIRECT
   - RULE-SET,geoip-ru,DIRECT,no-resolve
   - DOMAIN-SUFFIX,accounts.google.ru,🚀Auto-Best
-  # === SECURITY / BLOCKLISTS ===
-  - AND,((DST-PORT,443),(NETWORK,UDP)),REJECT # Блокировка QUIC
-  - AND,((NETWORK,UDP),(OR,((DST-PORT,135),(DST-PORT,137),(DST-PORT,138),(DST-PORT,139)))),REJECT # Блокировка NetBIOS
-  - RULE-SET,adlist@domain,REJECT
 
   # === YOUTUBE & GOOGLE VIDEO (Исключение перед GEOIP,ru) ===
   - DOMAIN-SUFFIX,googlevideo.com,YouTube
