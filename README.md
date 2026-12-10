@@ -82,3 +82,24 @@ cargo zigbuild --release --target aarch64-unknown-linux-musl
 ```
 
 Собранный бинарник: `target/aarch64-unknown-linux-musl/release/mihomo-controller` (готовая копия в репозитории: `dist/mihomo-controller-aarch64`).
+
+---
+
+## ⚙️ Пайплайн атомарных изменений и Graphify
+
+Для безопасной разработки на Windows (PowerShell 5.1) настроен атомарный пайплайн [`scripts/ship.ps1`](scripts/ship.ps1) и локальный граф знаний `graphify-out/` (исключён из Git через `.gitignore`):
+
+```powershell
+# 1. Быстрая проверка перед коммитом (LF в *.sh, сборка React при изменениях, cargo test, обновление графа)
+.\scripts\ship.ps1 -CheckOnly
+
+# 2. Атомарный коммит + сборка статического бинарника под aarch64 (если менялся код) + push на GitHub
+.\scripts\ship.ps1 -Message "fix: ..." -Push
+
+# 3. Коммит + push + атомарный деплой на роутер по SSH/SCP с бэкапом и автооткатом при сбое
+.\scripts\ship.ps1 -Message "fix: ..." -Push -RouterHost "root@192.168.1.1" -RouterPort 222
+```
+
+Git-хуки дополнительно страхуют каждый коммит:
+- `.git/hooks/pre-commit` блокирует случайно попавшие артефакты сборки (`target/`, `node_modules/`, `graphify-out/`), проверяет LF в `*.sh` и ELF `EM_AARCH64` заголовок у `dist/mihomo-controller-aarch64`;
+- `post-commit` автоматически синхронизирует граф знаний Graphify.

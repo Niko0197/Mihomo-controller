@@ -14,3 +14,4 @@ app_mode.json
 updater_state.json
 tor_bridges.json
 .DS_Store
+graphify-out/
