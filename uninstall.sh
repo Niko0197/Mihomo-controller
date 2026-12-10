@@ -17,15 +17,7 @@ if [ -f "$INIT_SCRIPT" ]; then
     echo "  ✓ Служба $INIT_SCRIPT удалена."
 fi
 
-for SVC in /opt/etc/init.d/S52ciadpi-1 /opt/etc/init.d/S53ciadpi-2 /opt/etc/init.d/S52ciadpi-youtube; do
-    if [ -f "$SVC" ]; then
-        "$SVC" stop 2>/dev/null || true
-        rm -f "$SVC"
-    fi
-done
-rm -f /opt/bin/ciadpi /opt/bin/ciadpi-1 /opt/bin/ciadpi-2 /opt/bin/ciadpi-test
-
-killall mihomo-controller ciadpi ciadpi-1 ciadpi-2 2>/dev/null || true
+killall mihomo-controller 2>/dev/null || true
 
 if [ -d "$INSTALL_DIR" ]; then
     rm -rf "$INSTALL_DIR"

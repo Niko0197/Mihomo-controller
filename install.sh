@@ -89,72 +89,8 @@ elif [ ! -f "$INSTALL_DIR/uninstall.sh" ]; then
     curl -fsSL "${RAW_BASE}/uninstall.sh" -o "$INSTALL_DIR/uninstall.sh" 2>/dev/null && chmod +x "$INSTALL_DIR/uninstall.sh" || true
 fi
 
-# 5. Настройка ByeDPI (ciadpi-1 / ciadpi-2) для aarch64 и др. архитектур
-echo "→ Шаг 2: Проверка и настройка ByeDPI (слоты 10805 / 10806)..."
-OPKG_ARCH=$(opkg print-architecture 2>/dev/null | grep -v 'arch all' | sort -k3 -n | tail -n1 | awk '{print $2}')
-UNAME_M=$(uname -m 2>/dev/null)
-DPI_ARCH="aarch64"
-case "${OPKG_ARCH:-$UNAME_M}" in
-    aarch64*|arm64*) DPI_ARCH="aarch64" ;;
-    armv7*|armhf*) DPI_ARCH="armv7l" ;;
-    mipsel*|mipsle*) DPI_ARCH="mipsel" ;;
-    mips*) DPI_ARCH="mips" ;;
-    x86_64*|amd64*) DPI_ARCH="x86_64" ;;
-esac
-
-if [ ! -f "/opt/bin/ciadpi" ] || ! /opt/bin/ciadpi -h >/dev/null 2>&1; then
-    echo "  Скачиваем ByeDPI ($DPI_ARCH)..."
-    BYEDPI_URL="https://github.com/hufrea/byedpi/releases/download/v0.17.3/byedpi-17.3-${DPI_ARCH}.tar.gz"
-    curl -sSL "$BYEDPI_URL" | tar -xz -C /tmp/ 2>/dev/null || true
-    if [ -f "/tmp/ciadpi-${DPI_ARCH}" ]; then
-        mv -f "/tmp/ciadpi-${DPI_ARCH}" /opt/bin/ciadpi
-    elif [ -f "/tmp/ciadpi" ]; then
-        mv -f "/tmp/ciadpi" /opt/bin/ciadpi
-    fi
-    chmod +x /opt/bin/ciadpi 2>/dev/null || true
-fi
-
-if [ -f "/opt/bin/ciadpi" ]; then
-    ln -sf /opt/bin/ciadpi /opt/bin/ciadpi-1
-    ln -sf /opt/bin/ciadpi /opt/bin/ciadpi-2
-
-    if [ ! -f /opt/etc/init.d/S52ciadpi-1 ]; then
-        cat << 'EOF' > /opt/etc/init.d/S52ciadpi-1
-#!/bin/sh
-
-ENABLED=yes
-PROCS=/opt/bin/ciadpi-1
-PREARGS=""
-ARGS="-i 127.0.0.1 -p 10805 --split 1+s --disorder 1+s -D --pidfile /opt/var/run/ciadpi-1.pid"
-DESC="ciadpi-1 (ByeDPI 1 - TV)"
-PATH=/opt/sbin:/opt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-
-. /opt/etc/init.d/rc.func
-EOF
-        chmod +x /opt/etc/init.d/S52ciadpi-1
-    fi
-    /opt/etc/init.d/S52ciadpi-1 restart 2>/dev/null || true
-
-    if [ ! -f /opt/etc/init.d/S53ciadpi-2 ]; then
-        cat << 'EOF' > /opt/etc/init.d/S53ciadpi-2
-#!/bin/sh
-
-ENABLED=yes
-PROCS=/opt/bin/ciadpi-2
-PREARGS=""
-ARGS="-i 127.0.0.1 -p 10806 --tlsrec 1 -D --pidfile /opt/var/run/ciadpi-2.pid"
-DESC="ciadpi-2 (ByeDPI 2 - Phone/PC)"
-PATH=/opt/sbin:/opt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-
-. /opt/etc/init.d/rc.func
-EOF
-        chmod +x /opt/etc/init.d/S53ciadpi-2
-    fi
-    /opt/etc/init.d/S53ciadpi-2 restart 2>/dev/null || true
-fi
-
-# 6. Конфигурация Mihomo: НИКОГДА не перезаписываем существующий рабочий config.yaml!
-echo "→ Шаг 3: Проверка конфигурации /opt/etc/mihomo/config.yaml..."
+# 5. Конфигурация Mihomo: НИКОГДА не перезаписываем существующий рабочий config.yaml!
+echo "→ Шаг 2: Проверка конфигурации /opt/etc/mihomo/config.yaml..."
 if [ ! -f "/opt/etc/mihomo/config.yaml" ]; then
     if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/config.yaml" ]; then
         cp -f "$SCRIPT_DIR/config.yaml" /opt/etc/mihomo/config.yaml

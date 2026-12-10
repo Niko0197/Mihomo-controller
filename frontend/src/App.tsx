@@ -180,7 +180,7 @@ export function App() {
           {activeTab === 'logs' && <LogsTab onToast={pushToast} />}
           {activeTab === 'trace' && <TraceTab onToast={pushToast} />}
           {activeTab === 'dns' && <DnsTab onToast={pushToast} />}
-          {activeTab === 'dpi' && <DpiTab onToast={pushToast} />}
+          {activeTab === 'dpi' && <DpiTab />}
           {activeTab === 'rules' && <RulesTab onToast={pushToast} />}
           {activeTab === 'editor' && <EditorTab onToast={pushToast} />}
           {activeTab === 'leak' && <LeakTab onToast={pushToast} />}

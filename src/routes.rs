@@ -4,7 +4,7 @@ use crate::config::{
     find_xkeen_init_script, AppConfig,
 };
 use crate::dns::{parse_dns_config, replace_dns_section_in_yaml, DnsConfig};
-use crate::dpi::{built_in_presets, DpiManager};
+use crate::dpi::{action_stub, status_stub};
 use crate::logger::{log_error, log_info, logger};
 use crate::mihomo::MihomoClient;
 use crate::system_stats::SystemMonitor;
@@ -50,7 +50,6 @@ pub struct AppState {
     pub mihomo: MihomoClient,
     pub sys: Arc<SystemMonitor>,
     pub clients: Arc<ClientsManager>,
-    pub dpi: Arc<DpiManager>,
     pub updater: Arc<BackgroundUpdater>,
     pub ping_cache: Arc<std::sync::Mutex<HashMap<String, (u64, std::time::Instant)>>>,
 }
@@ -307,7 +306,7 @@ async fn handle_system_diagnostics(State(st): State<AppState>) -> Response {
         "mihomoSecretConfigured": secret.is_some(),
         "mihomoApiStatus": mihomo_reach.as_ref().map(|r| r.status as i32).unwrap_or(-1),
         "rciAvailable": rci_ok,
-        "ciadpiInstalled": PathBuf::from("/opt/bin/ciadpi").exists(),
+        "byedpiStub": true,
         "checks": wifi_checks,
     }))
     .into_response()
@@ -2338,97 +2337,32 @@ async fn handle_set_match_target(
     Json(json!({ "success": true, "target": p.target })).into_response()
 }
 
-// === DPI Tuner ===
+// === DPI Tuner (Заглушка) ===
 
-async fn handle_dpi_status(State(st): State<AppState>) -> Response {
-    Json(json!({
-        "success": true,
-        "settings": st.dpi.get_settings(),
-        "presets": built_in_presets()
-    }))
-    .into_response()
+async fn handle_dpi_status() -> Response {
+    Json(status_stub()).into_response()
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DpiLockPayload {
-    slot_id: String,
-    locked: Option<bool>,
+async fn handle_dpi_lock() -> Response {
+    (StatusCode::NOT_IMPLEMENTED, Json(action_stub())).into_response()
 }
 
-async fn handle_dpi_lock(
-    State(st): State<AppState>,
-    Json(p): Json<DpiLockPayload>,
-) -> Response {
-    match st.dpi.toggle_slot_lock(&p.slot_id, p.locked) {
-        Ok(locked) => Json(json!({ "success": true, "slotId": p.slot_id, "locked": locked })).into_response(),
-        Err(e) => json_err(StatusCode::BAD_REQUEST, e),
-    }
+async fn handle_dpi_benchmark() -> Response {
+    (StatusCode::NOT_IMPLEMENTED, Json(action_stub())).into_response()
 }
 
-async fn handle_dpi_benchmark(State(st): State<AppState>) -> Response {
-    let results = st.dpi.run_full_benchmark().await;
-    Json(json!({ "success": true, "results": results })).into_response()
+async fn handle_dpi_test_custom() -> Response {
+    (StatusCode::NOT_IMPLEMENTED, Json(action_stub())).into_response()
 }
 
-#[derive(Deserialize)]
-struct DpiArgsPayload {
-    args: String,
+async fn handle_dpi_apply() -> Response {
+    (StatusCode::NOT_IMPLEMENTED, Json(action_stub())).into_response()
 }
 
-async fn handle_dpi_test_custom(
-    State(st): State<AppState>,
-    Json(p): Json<DpiArgsPayload>,
-) -> Response {
-    let res = st.dpi.test_single_preset(&p.args).await;
-    Json(json!({ "success": true, "result": res })).into_response()
+async fn handle_dpi_auto_heal_run() -> Response {
+    (StatusCode::NOT_IMPLEMENTED, Json(action_stub())).into_response()
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DpiApplyPayload {
-    slot_id: String,
-    args: String,
-}
-
-async fn handle_dpi_apply(
-    State(st): State<AppState>,
-    Json(p): Json<DpiApplyPayload>,
-) -> Response {
-    match st.dpi.apply_strategy_to_slot(&p.slot_id, &p.args).await {
-        Ok(slot) => Json(json!({ "success": true, "slot": slot })).into_response(),
-        Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
-    }
-}
-
-#[derive(Deserialize)]
-struct AutoHealRunPayload {
-    force: Option<bool>,
-}
-
-async fn handle_dpi_auto_heal_run(
-    State(st): State<AppState>,
-    payload: Option<Json<AutoHealRunPayload>>,
-) -> Response {
-    let force = payload.and_then(|p| p.0.force).unwrap_or(false);
-    let results = st.dpi.run_daily_auto_heal(force).await;
-    Json(json!({ "success": true, "results": results })).into_response()
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AutoHealSettingsPayload {
-    enabled: Option<bool>,
-    interval_hours: Option<u64>,
-    min_speed_mbps: Option<f64>,
-}
-
-async fn handle_dpi_auto_heal_settings(
-    State(st): State<AppState>,
-    Json(p): Json<AutoHealSettingsPayload>,
-) -> Response {
-    let updated = st
-        .dpi
-        .update_auto_heal_settings(p.enabled, p.interval_hours, p.min_speed_mbps);
-    Json(json!({ "success": true, "autoHeal": updated })).into_response()
+async fn handle_dpi_auto_heal_settings() -> Response {
+    (StatusCode::NOT_IMPLEMENTED, Json(action_stub())).into_response()
 }

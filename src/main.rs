@@ -11,7 +11,6 @@ mod yaml_utils;
 
 use crate::clients::ClientsManager;
 use crate::config::AppConfig;
-use crate::dpi::DpiManager;
 use crate::logger::{init_global_logger, log_error, log_info};
 use crate::mihomo::MihomoClient;
 use crate::routes::{build_router, AppState};
@@ -46,7 +45,6 @@ async fn async_main() {
     let mihomo = MihomoClient::new(cfg.clone());
     let sys = Arc::new(SystemMonitor::new(mihomo.shared_http().clone()));
     let clients = ClientsManager::new(cfg.clone(), mihomo.clone());
-    let dpi = DpiManager::new(cfg.clone());
     let updater = BackgroundUpdater::new(cfg.clone(), mihomo.clone());
 
     let state = AppState {
@@ -54,7 +52,6 @@ async fn async_main() {
         mihomo,
         sys,
         clients: Arc::clone(&clients),
-        dpi,
         updater,
         ping_cache: Arc::new(Mutex::new(HashMap::new())),
     };

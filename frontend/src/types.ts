@@ -42,7 +42,7 @@ export interface SystemDiagnostics {
   mihomoSecretConfigured: boolean;
   mihomoApiStatus: number;
   rciAvailable: boolean;
-  ciadpiInstalled: boolean;
+  byedpiStub?: boolean;
   checks: DiagnosticCheck[];
 }
 
@@ -135,58 +135,6 @@ export interface DnsConfig {
   fake_ip_range: string;
   fake_ip_filter: string[];
   use_hosts: boolean;
-}
-
-export interface DpiPreset {
-  id: string;
-  name: string;
-  desc: string;
-  args: string;
-}
-
-export interface DpiTestResult {
-  args: string;
-  success: boolean;
-  youtubeOk: boolean;
-  discordOk: boolean;
-  speedMbps: number;
-  pingMs: number;
-  status: string;
-  testedAt: string;
-  error?: string;
-}
-
-export interface BenchmarkItem extends DpiTestResult {
-  id: string;
-  name: string;
-  desc: string;
-}
-
-export interface DpiSlot {
-  id: string;
-  name: string;
-  service: string;
-  binary: string;
-  port: number;
-  locked: boolean;
-  currentArgs: string;
-  lastTest: DpiTestResult | null;
-  history: { appliedAt: string; args: string }[];
-}
-
-export interface DpiSettings {
-  slots: Record<string, DpiSlot>;
-  autoHeal: {
-    enabled: boolean;
-    intervalHours: number;
-    minSpeedMbps: number;
-    lastRun: string | null;
-    lastLog: string;
-  };
-  lastBenchmark: {
-    testedAt: string;
-    results: BenchmarkItem[];
-  } | null;
 }
 
 export interface RuleEntry {
