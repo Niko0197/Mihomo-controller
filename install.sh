@@ -125,10 +125,12 @@ echo "→ Шаг 4: Настройка автозапуска $INIT_SCRIPT..."
 cat << 'EOF' > "$INIT_SCRIPT"
 #!/bin/sh
 
+export DATA_DIR=/opt/root/mihomo-controller
+
 ENABLED=yes
 PROCS=/opt/root/mihomo-controller/mihomo-controller
 ARGS=""
-PREARGS="DATA_DIR=/opt/root/mihomo-controller"
+PREARGS=""
 DESC="mihomo-controller"
 PATH=/opt/sbin:/opt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -138,12 +140,23 @@ chmod +x "$INIT_SCRIPT"
 
 echo "→ Шаг 5: Запуск Mihomo Controller..."
 "$INIT_SCRIPT" restart
+sleep 1
 
 ROUTER_IP=$(ip -4 addr show br0 2>/dev/null | grep -o 'inet [0-9.]*' | head -n1 | awk '{print $2}' || true)
 [ -z "$ROUTER_IP" ] && ROUTER_IP="192.168.1.1"
 
 echo ""
 echo "========================================="
-echo "  ✓ Mihomo Controller (Rust) запущен!"
-echo "  Панель: http://${ROUTER_IP}:4000"
+if pidof "$BIN_NAME" >/dev/null 2>&1; then
+    echo "  ✓ Mihomo Controller (Rust) запущен!"
+    echo "  Панель: http://${ROUTER_IP}:4000"
+else
+    echo "  ✗ Ошибка: $BIN_NAME не запустился!"
+    echo "  Попробуйте запустить вручную для просмотра ошибки:"
+    echo "  DATA_DIR=$INSTALL_DIR $INSTALL_DIR/$BIN_NAME"
+    if [ -f "$INSTALL_DIR/logs/panel.log" ]; then
+        echo "  --- Последние строки logs/panel.log ---"
+        tail -n 15 "$INSTALL_DIR/logs/panel.log"
+    fi
+fi
 echo "========================================="
