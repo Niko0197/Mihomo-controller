@@ -69,9 +69,10 @@ export function ImportTab({
             <Unlock size={16} /> Расшифровка happ://, v2raytun://, incy://crypt1/
           </h3>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="toolbar-row">
           <input
             className="input"
+            style={{ flex: '1 1 260px' }}
             placeholder="Вставьте ссылку happ://... или incy://crypt1/..."
             value={cryptoLink}
             onChange={(e) => setCryptoLink(e.target.value)}

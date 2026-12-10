@@ -20,6 +20,8 @@ pub struct SystemStats {
     pub uptime_sec: u64,
     pub controller_ram_mb: f64,
     pub controller_heap_used_mb: f64,
+    pub mihomo_ram_mb: f64,
+    pub mihomo_ram_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,6 +82,8 @@ impl SystemMonitor {
         let temp = read_cpu_temp();
         let uptime_sec = read_uptime_sec();
         let rss_mb = read_self_rss_mb();
+        let mihomo_ram_bytes = read_process_rss_bytes("mihomo");
+        let mihomo_ram_mb = ((mihomo_ram_bytes as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0;
 
         SystemStats {
             cpu: self.cpu_load.load(Ordering::Relaxed),
@@ -90,6 +94,8 @@ impl SystemMonitor {
             uptime_sec,
             controller_ram_mb: rss_mb,
             controller_heap_used_mb: rss_mb,
+            mihomo_ram_mb,
+            mihomo_ram_bytes,
         }
     }
 
@@ -355,6 +361,50 @@ fn read_self_rss_mb() -> f64 {
         }
     }
     0.0
+}
+
+pub fn read_process_rss_bytes(proc_name: &str) -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return 0;
+        };
+        let mut total_bytes: u64 = 0;
+        for entry in entries.flatten() {
+            let fname = entry.file_name();
+            let s = fname.to_string_lossy();
+            if !s.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(status) = fs::read_to_string(entry.path().join("status")) else {
+                continue;
+            };
+            let mut matched = false;
+            let mut rss_kb: u64 = 0;
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("Name:") {
+                    if rest.trim() == proc_name {
+                        matched = true;
+                    } else {
+                        break;
+                    }
+                } else if let Some(rest) = line.strip_prefix("VmRSS:") {
+                    if let Some(kb_str) = rest.split_whitespace().next() {
+                        rss_kb = kb_str.parse::<u64>().unwrap_or(0);
+                    }
+                }
+            }
+            if matched && rss_kb > 0 {
+                total_bytes = total_bytes.saturating_add(rss_kb * 1024);
+            }
+        }
+        return total_bytes;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = proc_name;
+        0
+    }
 }
 
 fn extract_uci_option(line: &str) -> String {

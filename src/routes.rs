@@ -7,7 +7,8 @@ use crate::dns::{parse_dns_config, replace_dns_section_in_yaml, DnsConfig};
 use crate::dpi::{action_stub, status_stub};
 use crate::logger::{log_error, log_info, logger};
 use crate::mihomo::MihomoClient;
-use crate::system_stats::SystemMonitor;
+use crate::system_stats::{read_process_rss_bytes, SystemMonitor};
+use crate::telemetry_hub::{level_rank, TelemetryHub};
 use crate::updater_bg::{compare_semver, BackgroundUpdater};
 use crate::yaml_utils::{
     add_provider_to_config, add_use_to_group_in_lines, decrypt_incy_link,
@@ -21,7 +22,7 @@ use crate::yaml_utils::{
     strip_routing_rules, update_dynamic_rules_in_yaml, update_provider_in_config, DynamicRule,
     ProviderOptions,
 };
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -51,6 +52,7 @@ pub struct AppState {
     pub sys: Arc<SystemMonitor>,
     pub clients: Arc<ClientsManager>,
     pub updater: Arc<BackgroundUpdater>,
+    pub telemetry: Arc<TelemetryHub>,
     pub ping_cache: Arc<std::sync::Mutex<HashMap<String, (u64, std::time::Instant)>>>,
 }
 
@@ -77,7 +79,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/xkeen/toggle", post(handle_xkeen_toggle))
         .route("/api/xkeen/restart", post(handle_xkeen_restart))
         .route("/api/xkeen/traffic", get(handle_xkeen_traffic))
+        .route("/api/xkeen/traffic/history", get(handle_xkeen_traffic_history))
         .route("/api/xkeen/logs", get(handle_xkeen_logs))
+        .route("/api/xkeen/logs/history", get(handle_xkeen_logs_history))
+        .route("/api/xkeen/logs/download", get(handle_xkeen_logs_download))
+        .route("/api/xkeen/logs/clear", post(handle_xkeen_logs_clear))
         .route(
             "/api/xkeen/connections",
             get(handle_xkeen_connections).delete(handle_close_all_connections),
@@ -618,21 +624,40 @@ async fn handle_xkeen_restart(State(_st): State<AppState>) -> Response {
         .into_response()
 }
 
+async fn handle_xkeen_traffic_history(State(st): State<AppState>) -> Response {
+    let points = st.telemetry.traffic_history();
+    let mihomo_ram_bytes = read_process_rss_bytes("mihomo");
+    Json(json!({
+        "success": true,
+        "retentionSec": 180,
+        "mihomoRamBytes": mihomo_ram_bytes,
+        "points": points
+    }))
+    .into_response()
+}
+
 async fn handle_xkeen_traffic(State(st): State<AppState>) -> Response {
-    match st.mihomo.stream_get("/traffic").await {
-        Ok(resp) => {
-            let stream = resp
-                .bytes_stream()
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e));
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, "application/json")
-                .header(header::CACHE_CONTROL, "no-cache")
-                .body(Body::from_stream(stream))
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    let rx = st.telemetry.subscribe_traffic();
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(pt) => {
+                    if let Ok(mut line) = serde_json::to_string(&pt) {
+                        line.push('\n');
+                        return Some((Ok::<Bytes, std::io::Error>(Bytes::from(line)), rx));
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
         }
-        Err(e) => (StatusCode::BAD_GATEWAY, e).into_response(),
-    }
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/x-ndjson")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 #[derive(Deserialize)]
@@ -640,26 +665,90 @@ struct LogsLevelQuery {
     level: Option<String>,
 }
 
+async fn handle_xkeen_logs_history(
+    State(st): State<AppState>,
+    Query(q): Query<LogsLevelQuery>,
+) -> Response {
+    let lvl = q.level.unwrap_or_else(|| "info".to_string());
+    let lines = st.telemetry.logs_history(&lvl);
+    Json(json!({
+        "success": true,
+        "retentionSec": 180,
+        "count": lines.len(),
+        "lines": lines
+    }))
+    .into_response()
+}
+
+async fn handle_xkeen_logs_download(
+    State(st): State<AppState>,
+    Query(q): Query<LogsLevelQuery>,
+) -> Response {
+    let lvl = q.level.unwrap_or_else(|| "info".to_string());
+    let body = st.telemetry.logs_download_text(&lvl);
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"mihomo-core-logs.txt\""),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn handle_xkeen_logs_clear(State(st): State<AppState>) -> Response {
+    st.telemetry.clear_logs();
+    Json(json!({ "success": true })).into_response()
+}
+
 async fn handle_xkeen_logs(
     State(st): State<AppState>,
     Query(q): Query<LogsLevelQuery>,
 ) -> Response {
     let lvl = q.level.unwrap_or_else(|| "info".to_string());
-    let ep = format!("/logs?level={}", urlencoding::encode(&lvl));
-    match st.mihomo.stream_get(&ep).await {
-        Ok(resp) => {
-            let stream = resp
-                .bytes_stream()
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e));
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, "application/json")
-                .header(header::CACHE_CONTROL, "no-cache")
-                .body(Body::from_stream(stream))
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-        }
-        Err(e) => (StatusCode::BAD_GATEWAY, e).into_response(),
+    if lvl.eq_ignore_ascii_case("debug") {
+        return match st.mihomo.stream_get("/logs?level=debug").await {
+            Ok(resp) => {
+                let stream = resp
+                    .bytes_stream()
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e));
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::CACHE_CONTROL, "no-cache")
+                    .body(Body::from_stream(stream))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            }
+            Err(e) => (StatusCode::BAD_GATEWAY, e).into_response(),
+        };
     }
+
+    let min_r = level_rank(&lvl);
+    let rx = st.telemetry.subscribe_logs();
+    let stream = futures_util::stream::unfold((rx, min_r), |(mut rx, min_r)| async move {
+        loop {
+            match rx.recv().await {
+                Ok(entry) => {
+                    if level_rank(&entry.log_type) < min_r {
+                        continue;
+                    }
+                    if let Ok(mut line) = serde_json::to_string(&entry) {
+                        line.push('\n');
+                        return Some((Ok::<Bytes, std::io::Error>(Bytes::from(line)), (rx, min_r)));
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/x-ndjson")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn handle_xkeen_connections(State(st): State<AppState>) -> Response {

@@ -24,6 +24,8 @@ export interface SystemStats {
   uptimeSec: number;
   controllerRamMb: number;
   controllerHeapUsedMb: number;
+  mihomoRamMb?: number;
+  mihomoRamBytes?: number;
 }
 
 export interface DiagnosticCheck {

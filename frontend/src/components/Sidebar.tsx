@@ -108,7 +108,7 @@ export function Sidebar(props: SidebarProps) {
           <div className="logo-icon">MC</div>
           <div>
             <div className="logo-title">Mihomo Controller</div>
-            <div className="logo-sub">Rust + React · KN-1812</div>
+            <div className="logo-sub">Rust + React · Keenetic</div>
           </div>
         </div>
       </div>
@@ -190,7 +190,10 @@ export function Sidebar(props: SidebarProps) {
             </div>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)' }}>
-            <span>Панель RSS: {stats ? `${stats.controllerRamMb} МБ` : '—'}</span>
+            <span>
+              Панель: {stats ? `${stats.controllerRamMb} МБ` : '—'}
+              {(stats?.mihomoRamMb ?? 0) > 0 ? ` · Ядро: ${stats!.mihomoRamMb} МБ` : ''}
+            </span>
             <span>Up: {stats ? formatDuration(stats.uptimeSec) : '—'}</span>
           </div>
         </div>

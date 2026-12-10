@@ -23,12 +23,14 @@ export function TraceTab({
   const [res, setRes] = useState<TraceResponse | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const runTrace = async () => {
-    if (!domain.trim()) return;
+  const runTrace = async (targetDomain?: string) => {
+    const q = (targetDomain ?? domain).trim();
+    if (!q) return;
+    if (targetDomain) setDomain(targetDomain);
     setBusy(true);
     try {
       const data = await apiJson<TraceResponse>(
-        `/api/xkeen/trace?domain=${encodeURIComponent(domain.trim())}`
+        `/api/xkeen/trace?domain=${encodeURIComponent(q)}`
       );
       setRes(data);
     } catch (e) {
@@ -39,29 +41,37 @@ export function TraceTab({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: 1, minHeight: 0 }}>
       <div className="card">
         <div className="card-header">
           <h3 className="card-title">
             <Radar size={16} /> Трассировка маршрута домена
           </h3>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="toolbar-row">
           <input
             className="input"
+            style={{ flex: '1 1 240px' }}
             placeholder="Например: youtube.com или captive.apple.com"
             value={domain}
             onChange={(e) => setDomain(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && runTrace()}
           />
-          <button className="btn btn-primary" disabled={busy} onClick={runTrace}>
+          <button className="btn btn-primary" disabled={busy} onClick={() => runTrace()}>
             Проверить
           </button>
+        </div>
+        <div className="preset-chips" style={{ marginTop: 10 }}>
+          {['youtube.com', 'google.com', 'captive.apple.com', 'ya.ru', 'discord.com'].map((d) => (
+            <button key={d} className="preset-chip" onClick={() => runTrace(d)}>
+              {d}
+            </button>
+          ))}
         </div>
       </div>
 
       {res && (
-        <div className="card">
+        <div className="card full-height-card">
           <div className="grid-4" style={{ marginBottom: 14 }}>
             <div className="stat-tile">
               <div className="stat-tile-label">Домен</div>
@@ -90,7 +100,7 @@ export function TraceTab({
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
             Проверено правил до совпадения: {res.steps.length}
           </div>
-          <div className="log-console" style={{ height: 240 }}>
+          <div className="log-console">
             {res.steps.map((s, i) => (
               <div key={i} style={{ color: s.matched ? 'var(--green)' : 'var(--text-muted)' }}>
                 {s.matched ? '✓ ' : '· '}

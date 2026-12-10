@@ -50,13 +50,13 @@ export function ConnectionsTab({
   };
 
   return (
-    <div className="card">
+    <div className="card full-height-card">
       <div className="card-header">
         <h3 className="card-title">Активные соединения ({filtered.length})</h3>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="toolbar-row">
           <input
             className="input"
-            style={{ width: 220 }}
+            style={{ width: 230, maxWidth: '100%' }}
             placeholder="Фильтр по хосту, IP, цепочке..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -70,7 +70,7 @@ export function ConnectionsTab({
         </div>
       </div>
 
-      <div className="table-wrap">
+      <div className="table-wrap table-scroll">
         <table>
           <thead>
             <tr>

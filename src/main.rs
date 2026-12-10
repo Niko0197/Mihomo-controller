@@ -10,6 +10,7 @@ mod logger;
 mod mihomo;
 mod routes;
 mod system_stats;
+mod telemetry_hub;
 mod updater_bg;
 mod yaml_utils;
 
@@ -19,6 +20,7 @@ use crate::logger::{init_global_logger, log_error, log_info};
 use crate::mihomo::MihomoClient;
 use crate::routes::{build_router, AppState};
 use crate::system_stats::SystemMonitor;
+use crate::telemetry_hub::TelemetryHub;
 use crate::updater_bg::BackgroundUpdater;
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -47,6 +49,7 @@ async fn async_main() {
     let sys = Arc::new(SystemMonitor::new(mihomo.shared_http().clone()));
     let clients = ClientsManager::new(cfg.clone(), mihomo.clone());
     let updater = BackgroundUpdater::new(cfg.clone(), mihomo.clone());
+    let telemetry = TelemetryHub::new(mihomo.clone());
 
     let state = AppState {
         cfg: cfg.clone(),
@@ -54,6 +57,7 @@ async fn async_main() {
         sys,
         clients: Arc::clone(&clients),
         updater,
+        telemetry,
         ping_cache: Arc::new(Mutex::new(HashMap::new())),
     };
 

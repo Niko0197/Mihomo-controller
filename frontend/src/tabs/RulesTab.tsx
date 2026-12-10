@@ -72,7 +72,7 @@ export function RulesTab({
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: 1, minHeight: 0 }}>
       <div className="card">
         <div className="card-header">
           <h3 className="card-title">Добавить быстрое правило</h3>
@@ -103,18 +103,18 @@ export function RulesTab({
         </div>
       </div>
 
-      <div className="card">
+      <div className="card full-height-card">
         <div className="card-header">
           <h3 className="card-title">Все правила маршрутизации ({filtered.length})</h3>
           <input
             className="input"
-            style={{ width: 220 }}
+            style={{ width: 230, maxWidth: '100%' }}
             placeholder="Поиск по правилам..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <div className="table-wrap">
+        <div className="table-wrap table-scroll">
           <table>
             <thead>
               <tr>

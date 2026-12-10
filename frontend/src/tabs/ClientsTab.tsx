@@ -51,9 +51,9 @@ export function ClientsTab({
   };
 
   return (
-    <div className="card">
+    <div className="card full-height-card">
       <div className="card-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="toolbar-row">
           <h3 className="card-title">Устройства сети ({filtered.length})</h3>
           <div className="subtabs">
             <button
@@ -70,10 +70,10 @@ export function ClientsTab({
             </button>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="toolbar-row">
           <input
             className="input"
-            style={{ width: 220 }}
+            style={{ width: 220, maxWidth: '100%' }}
             placeholder="Поиск по имени, IP, MAC..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -84,7 +84,7 @@ export function ClientsTab({
         </div>
       </div>
 
-      <div className="table-wrap">
+      <div className="table-wrap table-scroll">
         <table>
           <thead>
             <tr>

@@ -33,7 +33,7 @@ export function PacketMonitorTab() {
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: 1, minHeight: 0 }}>
       <div className="grid-4">
         <div className="stat-tile">
           <div className="stat-tile-label">Всего потоков</div>
@@ -56,12 +56,12 @@ export function PacketMonitorTab() {
         </div>
       </div>
 
-      <div className="card">
+      <div className="card full-height-card">
         <div className="card-header">
           <h3 className="card-title">Поток пакетов и соединений</h3>
           <input
             className="input"
-            style={{ width: 240 }}
+            style={{ width: 250, maxWidth: '100%' }}
             placeholder="Фильтр..."
             value={filter}
             onChange={(e) => setFilter(e.target.value)}

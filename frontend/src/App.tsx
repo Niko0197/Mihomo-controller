@@ -137,6 +137,7 @@ export function App() {
 
   return (
     <div className="app-layout">
+      {drawerOpen && <div className="sidebar-backdrop" onClick={() => setDrawerOpen(false)} />}
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -167,6 +168,18 @@ export function App() {
             </button>
             <h1 className="topbar-title">{TAB_TITLES[activeTab]}</h1>
           </div>
+          {stats && (
+            <div className="topbar-meta">
+              <span className="badge-pill">CPU {stats.cpu}% · {stats.temp}°C</span>
+              <span className="badge-pill">
+                ОЗУ {stats.ramUsedMb}/{stats.ramTotalMb} МБ ({stats.ramUsedPercent}%)
+              </span>
+              <span className="badge-pill green">Панель {stats.controllerRamMb} МБ</span>
+              {(stats.mihomoRamMb ?? 0) > 0 && (
+                <span className="badge-pill">Mihomo {stats.mihomoRamMb} МБ</span>
+              )}
+            </div>
+          )}
         </header>
 
         <div className="page-content">

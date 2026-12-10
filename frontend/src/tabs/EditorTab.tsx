@@ -3,30 +3,55 @@ import { Save, RefreshCw } from 'lucide-react';
 import { apiJson, apiText } from '../api';
 import { YamlEditor } from '../components/YamlEditor';
 
+interface ConfigFileMeta {
+  id: string;
+  name: string;
+}
+
 export function EditorTab({
   onToast,
 }: {
   onToast: (t: string, k?: 'success' | 'error') => void;
 }) {
-  const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
+  const [files, setFiles] = useState<ConfigFileMeta[]>([]);
   const [fileId, setFileId] = useState('config');
   const [content, setContent] = useState('');
+  const [savedContent, setSavedContent] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const dirty = content !== savedContent;
+
   const loadFiles = async () => {
-    const res = await apiJson<{ files: { id: string; name: string }[] }>('/api/config/files');
-    setFiles(res.files || []);
+    try {
+      const res = await apiJson<{ files: ConfigFileMeta[] }>('/api/config/files');
+      setFiles(res.files || []);
+    } catch {
+      // ignore
+    }
   };
 
   const loadContent = async (fid: string) => {
-    const text = await apiText(`/api/config?file=${encodeURIComponent(fid)}`);
-    setContent(text);
+    try {
+      const text = await apiText(`/api/config?file=${encodeURIComponent(fid)}`);
+      setContent(text);
+      setSavedContent(text);
+    } catch (e) {
+      onToast(`Не удалось прочитать файл: ${(e as Error).message}`, 'error');
+    }
   };
 
   useEffect(() => {
     loadFiles();
     loadContent('config');
   }, []);
+
+  const switchFile = (fid: string) => {
+    if (dirty && !confirm('Есть несохранённые изменения. Переключить файл без сохранения?')) {
+      return;
+    }
+    setFileId(fid);
+    loadContent(fid);
+  };
 
   const save = async () => {
     setSaving(true);
@@ -36,6 +61,7 @@ export function EditorTab({
         body: content,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
       });
+      setSavedContent(content);
       onToast('Файл сохранён и применён в Mihomo', 'success');
     } catch (e) {
       onToast(`Ошибка сохранения: ${(e as Error).message}`, 'error');
@@ -44,26 +70,35 @@ export function EditorTab({
     }
   };
 
+  const shortLabel = (f: ConfigFileMeta) => {
+    if (f.id === 'config') return 'config.yaml';
+    if (f.id === 'clients_rules') return 'clients_rules.yaml';
+    return f.name;
+  };
+
   return (
-    <div className="card">
+    <div className="card full-height-card">
       <div className="card-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <h3 className="card-title">Редактор YAML</h3>
-          <select
-            className="select"
-            style={{ width: 260 }}
-            value={fileId}
-            onChange={(e) => {
-              setFileId(e.target.value);
-              loadContent(e.target.value);
-            }}
-          >
-            {files.map((f) => (
-              <option key={f.id} value={f.id}>{f.name}</option>
-            ))}
-          </select>
+        <div className="toolbar-row">
+          <h3 className="card-title">
+            Редактор YAML {dirty && <span className="badge-pill yellow">Изменён</span>}
+          </h3>
+          {files.length > 0 && (
+            <div className="file-pills">
+              {files.map((f) => (
+                <button
+                  key={f.id}
+                  className={`file-pill ${fileId === f.id ? 'active' : ''}`}
+                  onClick={() => switchFile(f.id)}
+                  title={f.name}
+                >
+                  {shortLabel(f)}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="toolbar-row">
           <button className="btn btn-sm" onClick={() => loadContent(fileId)}>
             <RefreshCw size={13} /> Перечитать
           </button>

@@ -50,7 +50,7 @@ export function UpdatesTab({
       <div className="card">
         <div className="card-header">
           <h3 className="card-title">
-            <Wifi size={16} /> Диагностика Keenetic KN-1812 и Wi-Fi совместимости
+            <Wifi size={16} /> Диагностика роутера и Wi-Fi совместимости
           </h3>
           <button className="btn btn-sm" onClick={load}>
             <RefreshCw size={13} /> Проверить снова
@@ -86,7 +86,7 @@ export function UpdatesTab({
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="grid-2" style={{ gap: 10 }}>
               {diag.checks.map((c) => (
                 <div
                   key={c.id}
