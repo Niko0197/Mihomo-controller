@@ -443,6 +443,9 @@ rule-providers:
       - DOMAIN-SUFFIX,2ip.io
 # --- Правила ---
 rules:
+  # --- CLIENTS BYPASS RULES ---
+  # --- END CLIENTS BYPASS RULES ---
+
   # === LAN / LOCAL / DHCP / mDNS / NTP BYPASS (TOP PRIORITY FOR WI-FI) ===
   - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
@@ -488,8 +491,6 @@ rules:
   - RULE-SET,adlist@domain,REJECT
 
   # === YOUTUBE & GOOGLE VIDEO (Исключение перед GEOIP,ru) ===
-  # --- CLIENTS ZAPRET RULES ---
-  # --- END CLIENTS ZAPRET RULES ---
   - DOMAIN-SUFFIX,googlevideo.com,YouTube
   - DOMAIN-SUFFIX,youtube.com,YouTube
   - DOMAIN-SUFFIX,ytimg.com,YouTube
@@ -546,8 +547,6 @@ rules:
   - DOMAIN-SUFFIX,xn--d1acj3b,DIRECT # .дети
   # === КОНЕЦ RU-СЕГМЕНТА ===
 
-  # --- CLIENTS BYPASS RULES ---
-  # --- END CLIENTS BYPASS RULES ---
   # --- DYNAMIC RULES ---
   # --- END DYNAMIC RULES ---
   - RULE-SET,tiktok@domain,🚀Auto-Best

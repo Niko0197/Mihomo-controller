@@ -830,7 +830,8 @@ impl ClientsManager {
                 "# --- CLIENTS BYPASS RULES ---",
                 "# --- END CLIENTS BYPASS RULES ---",
                 &bypass_rules,
-                Some("# --- DYNAMIC RULES ---"),
+                None,
+                true,
             );
             update_config_rules_block(
                 &mut lines,
@@ -838,6 +839,7 @@ impl ClientsManager {
                 "# --- END CLIENTS ZAPRET RULES ---",
                 &safe_zapret,
                 Some("RULE-SET,youtube@domain"),
+                false,
             );
             update_config_rules_block(
                 &mut lines,
@@ -845,6 +847,7 @@ impl ClientsManager {
                 "# --- END CLIENTS VPN RULES ---",
                 &safe_vpn,
                 Some("MATCH,"),
+                true,
             );
             let new_text = lines.join("\n");
             if new_text != cfg_text {
@@ -881,7 +884,17 @@ impl ClientsManager {
 
         fs::write(&self.cfg.clients_rules_path, lines.join("\n")).map_err(|e| e.to_string())?;
         self.sync_clients_rules_to_config()?;
-        let _ = self.mihomo.reload_config().await;
+        match self.mihomo.reload_config().await {
+            Ok(r) if r.status == 200 || r.status == 204 => {}
+            Ok(r) => {
+                let msg = format!("Mihomo reload returned HTTP {}: {}", r.status, r.body);
+                log_error(&msg);
+                return Err(msg);
+            }
+            Err(e) => {
+                log_error(format!("Mihomo reload failed: {}", e));
+            }
+        }
         for ip in ips {
             self.close_connections_for_ip(ip).await;
         }
@@ -1340,15 +1353,27 @@ fn update_config_rules_block(
     end_marker: &str,
     new_rules: &[String],
     insert_before_kw: Option<&str>,
+    keep_empty: bool,
 ) {
-    let s = lines.iter().position(|l| l.trim() == start_marker);
-    let e = lines.iter().position(|l| l.trim() == end_marker);
-    if let (Some(si), Some(ei)) = (s, e) {
-        if ei >= si {
-            lines.splice(si + 1..ei, new_rules.iter().cloned());
-            return;
+    loop {
+        let Some(si) = lines.iter().position(|l| l.trim() == start_marker) else {
+            break;
+        };
+        if let Some(rel_ei) = lines[si + 1..].iter().position(|l| l.trim() == end_marker) {
+            lines.drain(si..=si + 1 + rel_ei);
+        } else {
+            lines.remove(si);
         }
     }
+    lines.retain(|l| {
+        let t = l.trim();
+        t != start_marker && t != end_marker
+    });
+
+    if new_rules.is_empty() && !keep_empty {
+        return;
+    }
+
     let insert_at = insert_before_kw
         .and_then(|kw| lines.iter().position(|l| l.trim().contains(kw)))
         .or_else(|| lines.iter().position(|l| l.trim() == "rules:").map(|i| i + 1))
@@ -1419,5 +1444,61 @@ IP address       HW type     Flags       HW address            Mask     Device
         assert_eq!(snap.connections[0].metadata.source_ip.as_ref(), "::ffff:192.168.1.50");
         assert_ne!(hash_conn_id("conn-1"), hash_conn_id("conn-2"));
         assert_eq!(hash_conn_id("conn-1"), hash_conn_id("conn-1"));
+    }
+
+    #[test]
+    fn places_bypass_rules_at_top_of_rules_and_heals_duplicate_markers() {
+        let initial = "\
+rules:
+  # --- END CLIENTS ZAPRET RULES ---
+  - RULE-SET,youtube@domain,YouTube
+  # --- CLIENTS ZAPRET RULES ---
+  # --- END CLIENTS ZAPRET RULES ---
+  # --- CLIENTS ZAPRET RULES ---
+  # --- END CLIENTS ZAPRET RULES ---
+  - IP-CIDR,149.154.167.0/20,Telegram,no-resolve
+  # --- CLIENTS BYPASS RULES ---
+  # --- END CLIENTS BYPASS RULES ---
+  # --- DYNAMIC RULES ---
+  # --- END DYNAMIC RULES ---
+  - MATCH,DIRECT";
+
+        let mut lines: Vec<String> = initial.lines().map(|l| l.to_string()).collect();
+        let bypass = vec!["  - SRC-IP-CIDR,192.168.1.97/32,DIRECT".to_string()];
+        update_config_rules_block(
+            &mut lines,
+            "# --- CLIENTS BYPASS RULES ---",
+            "# --- END CLIENTS BYPASS RULES ---",
+            &bypass,
+            None,
+            true,
+        );
+        update_config_rules_block(
+            &mut lines,
+            "# --- CLIENTS ZAPRET RULES ---",
+            "# --- END CLIENTS ZAPRET RULES ---",
+            &[],
+            Some("RULE-SET,youtube@domain"),
+            false,
+        );
+
+        let rules_pos = lines.iter().position(|l| l.trim() == "rules:").unwrap();
+        let bypass_pos = lines
+            .iter()
+            .position(|l| l.contains("- SRC-IP-CIDR,192.168.1.97/32,DIRECT"))
+            .unwrap();
+        let tg_pos = lines
+            .iter()
+            .position(|l| l.contains("149.154.167.0/20,Telegram"))
+            .unwrap();
+        let yt_pos = lines
+            .iter()
+            .position(|l| l.contains("RULE-SET,youtube@domain,YouTube"))
+            .unwrap();
+
+        assert!(bypass_pos > rules_pos);
+        assert!(bypass_pos < yt_pos);
+        assert!(bypass_pos < tg_pos);
+        assert!(!lines.iter().any(|l| l.contains("CLIENTS ZAPRET RULES")));
     }
 }
